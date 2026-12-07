@@ -91,12 +91,12 @@ export const StartupPage: React.FC = () => {
         return (
           <div className="space-y-4 seprator-fade-up">
             <div className="grid gap-4 lg:grid-cols-3">
-              <div className="seprator-glass space-y-2 p-4 lg:col-span-2">
+              <div className="seprator-glass min-w-0 space-y-2 p-4 lg:col-span-2">
                 <div className="flex items-center gap-2">
-                  <Terminal className="h-4 w-4 text-seprator-cyan" />
+                  <Terminal className="h-4 w-4 shrink-0 text-seprator-cyan" />
                   <h2 className="font-display text-sm font-bold text-seprator-text">Startup Command</h2>
                 </div>
-                <pre className="overflow-x-auto rounded-lg border border-seprator-border bg-seprator-surface/70 p-3 font-mono text-xs text-seprator-text">
+                <pre className="min-w-0 overflow-x-auto rounded-lg border border-seprator-border bg-seprator-surface/70 p-3 font-mono text-xs text-seprator-text">
                   {loading ? (
                     <span className="inline-block h-3.5 w-3/4 animate-pulse rounded bg-seprator-surface" />
                   ) : (
@@ -105,7 +105,7 @@ export const StartupPage: React.FC = () => {
                 </pre>
               </div>
 
-              <div className="seprator-glass space-y-2 p-4">
+              <div className="seprator-glass min-w-0 space-y-2 p-4">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Container className="h-4 w-4 text-seprator-primary" />
@@ -131,7 +131,7 @@ export const StartupPage: React.FC = () => {
                     ))}
                   </select>
                 ) : (
-                  <div className="rounded-lg border border-seprator-border bg-seprator-surface/50 px-3 py-2 font-mono text-xs text-seprator-muted">
+                  <div className="min-w-0 break-all rounded-lg border border-seprator-border bg-seprator-surface/50 px-3 py-2 font-mono text-xs text-seprator-muted">
                     {activeImage || 'Default'}
                   </div>
                 )}
@@ -164,19 +164,19 @@ export const StartupPage: React.FC = () => {
             ) : (
               <div className="grid gap-3 md:grid-cols-2">
                 {variables.map((v) => (
-                  <div key={v.env_variable} className="seprator-glass flex flex-col justify-between space-y-3 p-4">
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-xs font-semibold text-seprator-text">{v.name}</h3>
-                        <span className="rounded border border-seprator-border bg-seprator-surface px-1.5 py-0.5 font-mono text-[10px] text-seprator-cyan">
+                  <div key={v.env_variable} className="seprator-glass flex min-w-0 flex-col justify-between space-y-3 p-4">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="min-w-0 break-words text-xs font-semibold text-seprator-text">{v.name}</h3>
+                        <span className="max-w-full truncate rounded border border-seprator-border bg-seprator-surface px-1.5 py-0.5 font-mono text-[10px] text-seprator-cyan">
                           {v.env_variable}
                         </span>
                       </div>
-                      <p className="text-[11px] text-seprator-muted">{v.description}</p>
+                      <p className="break-words text-[11px] text-seprator-muted">{v.description}</p>
                     </div>
 
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2">
+                    <div className="min-w-0 space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <input
                           type="text"
                           disabled={!v.is_editable}
@@ -184,14 +184,14 @@ export const StartupPage: React.FC = () => {
                           onChange={(e) =>
                             setDrafts((prev) => ({ ...prev, [v.env_variable]: e.target.value }))
                           }
-                          className="seprator-input flex-1 font-mono disabled:opacity-60"
+                          className="seprator-input min-w-0 flex-1 font-mono disabled:opacity-60"
                         />
                         {v.is_editable && (
                           <button
                             type="button"
                             disabled={savingKey === v.env_variable}
                             onClick={() => handleSave(v)}
-                            className="seprator-btn inline-flex items-center gap-1 rounded-lg bg-seprator-primary px-3 py-2 text-xs font-semibold text-white hover:bg-seprator-primary-hover disabled:opacity-50"
+                            className="seprator-btn inline-flex shrink-0 items-center gap-1 rounded-lg bg-seprator-primary px-3 py-2 text-xs font-semibold text-white hover:bg-seprator-primary-hover disabled:opacity-50"
                           >
                             {savedKey === v.env_variable ? (
                               <Check className="h-3.5 w-3.5" />
@@ -208,12 +208,12 @@ export const StartupPage: React.FC = () => {
                           </button>
                         )}
                       </div>
-                      <div className="flex items-center justify-between text-[10px] text-seprator-subtle">
-                        <span className="inline-flex items-center gap-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-seprator-subtle">
+                        <span className="inline-flex shrink-0 items-center gap-1">
                           <PlayCircle className="h-3 w-3" />
                           {v.is_editable ? 'Editable' : 'Read-only'}
                         </span>
-                        <span className="font-mono">{v.rules}</span>
+                        <span className="min-w-0 break-all font-mono">{v.rules}</span>
                       </div>
                     </div>
                   </div>

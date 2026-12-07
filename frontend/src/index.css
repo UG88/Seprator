@@ -36,6 +36,31 @@ html[data-density='comfortable'] {
   --seprator-control-text: 0.8125rem;
 }
 
+html,
+body,
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.28) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.28);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}
+
 body {
   font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
   background-color: var(--seprator-background);

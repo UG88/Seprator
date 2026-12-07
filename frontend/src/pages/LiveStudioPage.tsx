@@ -250,7 +250,22 @@ export const LiveStudioPage: React.FC = () => {
   const [viewport, setViewport] = useState<ViewportPreset>('responsive');
   const [customW, setCustomW] = useState(1440);
   const [customH, setCustomH] = useState(900);
-  const [zoom, setZoom] = useState<'50' | '75' | '85' | '100'>('85');
+  const [zoom, setZoom] = useState<'auto' | '50' | '75' | '85' | '100'>('auto');
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 1200, h: 800 });
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (rect) {
+        setStageSize({ w: rect.width, h: rect.height });
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const [previewRoute, setPreviewRoute] = useState<PreviewRoute>('/');
   const [refreshKey, setRefreshKey] = useState(0);
   const [addonSearch, setAddonSearch] = useState('');
@@ -309,7 +324,14 @@ export const LiveStudioPage: React.FC = () => {
   const wpUrl = tokens.wallpaperId === 'custom' ? tokens.customWallpaperUrl.trim() : wpOption?.url ?? null;
 
   const isMobilePreview = viewport === 'mobile' || (viewport !== 'responsive' && customW < 768);
-  const zoomScale = Number(zoom) / 100;
+  const zoomScale =
+    viewport === 'responsive'
+      ? zoom === 'auto'
+        ? 1
+        : Number(zoom) / 100
+      : zoom === 'auto'
+        ? Math.max(0.25, Math.min(1, (stageSize.w - 32) / customW, (stageSize.h - 32) / customH))
+        : Number(zoom) / 100;
   const textRatio = contrastRatio(tokens.textPrimary, tokens.background);
 
   const activeCategoryMeta = CATEGORIES.find((c) => c.id === category)!;
@@ -2147,9 +2169,10 @@ export const LiveStudioPage: React.FC = () => {
               <SepratorSelect
                 ariaLabel="Preview Zoom"
                 value={zoom}
-                onChange={(v) => setZoom(v as '50' | '75' | '85' | '100')}
-                className="w-24"
+                onChange={(v) => setZoom(v as 'auto' | '50' | '75' | '85' | '100')}
+                className="w-28"
                 options={[
+                  { value: 'auto', label: 'Auto-Fit' },
                   { value: '50', label: '50%' },
                   { value: '75', label: '75%' },
                   { value: '85', label: '85%' },
@@ -2205,15 +2228,40 @@ export const LiveStudioPage: React.FC = () => {
           </div>
 
           {/* Scaled Preview Canvas */}
-          <div className="seprator-scroll-contain flex flex-1 items-start justify-center overflow-auto p-4 sm:p-6">
+          <div
+            ref={stageRef}
+            className={`seprator-scroll-contain flex flex-1 items-start justify-center overflow-auto ${
+              viewport === 'responsive' && zoom === 'auto' ? 'p-2' : 'p-4 sm:p-6'
+            }`}
+          >
+            <div
+              style={
+                viewport === 'responsive'
+                  ? { width: '100%', height: '100%' }
+                  : {
+                      width: `${Math.round(customW * zoomScale)}px`,
+                      height: `${Math.round(customH * zoomScale)}px`,
+                    }
+              }
+              className="relative shrink-0"
+            >
             <div
               key={refreshKey}
-              style={{
-                width: viewport === 'responsive' ? '100%' : `${customW}px`,
-                height: viewport === 'responsive' ? '100%' : `${customH}px`,
-                transform: `scale(${zoomScale})`,
-                transformOrigin: 'top center',
-              }}
+              style={
+                viewport === 'responsive'
+                  ? {
+                      width: `${100 / zoomScale}%`,
+                      height: `${100 / zoomScale}%`,
+                      transform: zoomScale === 1 ? undefined : `scale(${zoomScale})`,
+                      transformOrigin: 'top left',
+                    }
+                  : {
+                      width: `${customW}px`,
+                      height: `${customH}px`,
+                      transform: `scale(${zoomScale})`,
+                      transformOrigin: 'top left',
+                    }
+              }
               className="relative flex flex-col overflow-hidden rounded-xl border border-seprator-border shadow-2xl transition-all duration-150"
             >
               {/* Simulated Wallpaper + Dim inside frame */}
@@ -2591,6 +2639,7 @@ export const LiveStudioPage: React.FC = () => {
                 )}
               </div>
               )}
+            </div>
             </div>
           </div>
         </section>
