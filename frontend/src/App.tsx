@@ -58,12 +58,15 @@ const AppShell: React.FC<{
     );
   }
 
-  if (location.pathname === '/auth/login') {
-    return <LoginPage />;
-  }
-
-  if (location.pathname === '/auth/password') {
-    return <ForgotPasswordPage />;
+  if (location.pathname.startsWith('/auth')) {
+    return (
+      <Routes>
+        <Route path="/auth/login" element={<LoginPage />} />
+        <Route path="/auth/password" element={<ForgotPasswordPage />} />
+        <Route path="/auth/password/*" element={<ForgotPasswordPage />} />
+        <Route path="/auth/*" element={<LoginPage />} />
+      </Routes>
+    );
   }
 
   if (location.pathname.startsWith('/server/')) {

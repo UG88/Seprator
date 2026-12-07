@@ -48,9 +48,6 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
     tokens,
     locale,
     setLocale,
-    activePresetId,
-    allPresets,
-    applyPreset,
     panelTarget,
     siteName,
     logoUrl,
@@ -66,7 +63,8 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
   const [account, setAccount] = useState<AccountInfo | null>(() =>
     getSessionCache<AccountInfo>('seprator:cache:account')
   );
-  const profileRef = useRef<HTMLDivElement>(null);
+  const topProfileRef = useRef<HTMLDivElement>(null);
+  const sidebarProfileRef = useRef<HTMLDivElement>(null);
   const navPreset = tokens.navPreset ?? 'grouped-dropdown';
   const layoutMode = navPreset === 'top-nav' ? 'top-nav' : tokens.layoutMode;
   const isBottomDock = tokens.mobileNavMode === 'bottom-dock';
@@ -105,7 +103,10 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
   useEffect(() => {
     if (!profileOpen) return;
     const onOutside = (e: MouseEvent) => {
-      if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      const inTop = topProfileRef.current?.contains(target);
+      const inSidebar = sidebarProfileRef.current?.contains(target);
+      if (!inTop && !inSidebar) {
         setProfileOpen(false);
       }
     };
@@ -151,12 +152,13 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
     };
   }, [mobileMenuOpen, moreSheetOpen]);
 
-  const navItems = [
+  const allNavItems = [
     { to: '/', label: translate(locale, 'nav.servers'), shortLabel: 'Dashboard', icon: Server, end: true },
     { to: '/addons', label: translate(locale, 'nav.addons'), shortLabel: 'Addons', icon: Puzzle },
     { to: '/theme', label: translate(locale, 'nav.themeEditor'), shortLabel: 'Theme', icon: Palette },
     { to: '/workspace', label: translate(locale, 'nav.workspace'), shortLabel: 'Workspace', icon: LayoutGrid },
   ];
+  const navItems = isStudioIframe ? allNavItems.filter((item) => item.to !== '/theme') : allNavItems;
 
   const isLivePanel = panelTarget !== 'standalone';
 
@@ -164,13 +166,6 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
     { href: '/account', label: 'Account', icon: User },
     { href: '/admin', label: 'Admin', icon: Shield },
   ];
-
-  const themeOptions = allPresets.map((p) => ({
-    value: p.id,
-    label: p.name,
-    swatchColor: p.tokens.primary,
-    secondarySwatch: p.tokens.background,
-  }));
 
   const localeOptions = SUPPORTED_LOCALES.map((loc) => ({
     value: loc.code,
@@ -183,7 +178,7 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
   const isSidebarProfile = tokens.profilePosition === 'sidebar-bottom' && layoutMode !== 'top-nav';
 
   const renderProfileMenu = (placement: 'top' | 'sidebar-bottom', compact = false) => (
-    <div ref={profileRef} className="relative">
+    <div ref={placement === 'sidebar-bottom' ? sidebarProfileRef : topProfileRef} className="relative">
       <button
         type="button"
         onClick={() => setProfileOpen((o) => !o)}
@@ -266,7 +261,7 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
                 <Shield className="h-3.5 w-3.5" /> Admin Panel
               </a>
             )}
-            {showStudioShortcut && (
+            {showStudioShortcut && !isStudioIframe && (
               <NavLink
                 to="/editor"
                 onClick={() => setProfileOpen(false)}
@@ -302,15 +297,6 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
           Ctrl+K
         </kbd>
       </button>
-
-      <SepratorSelect
-        ariaLabel="Theme Preset"
-        value={activePresetId}
-        options={themeOptions}
-        onChange={applyPreset}
-        align="right"
-        className="w-28 sm:w-40"
-      />
 
       <SepratorSelect
         ariaLabel="Language"
@@ -428,27 +414,15 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
                   </kbd>
                 </button>
 
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <div className="mb-1 text-[11px] text-seprator-muted">Theme</div>
-                    <SepratorSelect
-                      ariaLabel="Mobile Sheet Theme"
-                      value={activePresetId}
-                      options={themeOptions}
-                      onChange={applyPreset}
-                      className="w-full"
-                    />
-                  </div>
-                  <div>
-                    <div className="mb-1 text-[11px] text-seprator-muted">Language</div>
-                    <SepratorSelect
-                      ariaLabel="Mobile Sheet Language"
-                      value={locale}
-                      options={localeOptions}
-                      onChange={(v) => setLocale(v as LocaleCode)}
-                      className="w-full"
-                    />
-                  </div>
+                <div>
+                  <div className="mb-1 text-[11px] text-seprator-muted">Language</div>
+                  <SepratorSelect
+                    ariaLabel="Mobile Sheet Language"
+                    value={locale}
+                    options={localeOptions}
+                    onChange={(v) => setLocale(v as LocaleCode)}
+                    className="w-full"
+                  />
                 </div>
 
                 {isLivePanel && (
@@ -828,26 +802,8 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
         </nav>
 
         <div className="border-t border-seprator-border p-3 font-mono text-[11px] text-seprator-subtle">
-          {isSidebarProfile ? (
+          {isSidebarProfile || (tokens.profileStyle === 'sidebar-footer-card' && !isIconView) ? (
             renderProfileMenu('sidebar-bottom', isIconView)
-          ) : tokens.profileStyle === 'sidebar-footer-card' && !isIconView ? (
-            <div className="flex items-center gap-2.5">
-              <span
-                className={`flex h-7 w-7 shrink-0 items-center justify-center bg-seprator-primary font-mono text-xs font-bold text-white ${
-                  tokens.profileAvatarShape === 'squircle' ? 'rounded-lg' : 'rounded-full'
-                }`}
-              >
-                {(account?.username?.[0] ?? 'S').toUpperCase()}
-              </span>
-              <div className="min-w-0">
-                <div className="truncate font-sans text-xs font-semibold text-seprator-text">
-                  {account?.username ?? 'UNTILGAMER'}
-                </div>
-                {tokens.profileShowEmail && (
-                  <div className="truncate text-[10px] text-seprator-muted">{account?.email ?? 'v1.0.0'}</div>
-                )}
-              </div>
-            </div>
           ) : collapsed ? (
             'v1.0'
           ) : (

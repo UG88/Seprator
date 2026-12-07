@@ -926,7 +926,20 @@ export const LiveStudioPage: React.FC = () => {
                             name="studio-layout"
                             className="seprator-radio"
                             checked={tokens.layoutMode === id}
-                            onChange={() => setTokens((p) => ({ ...p, layoutMode: id }))}
+                            onChange={() =>
+                              setTokens((p) => ({
+                                ...p,
+                                layoutMode: id,
+                                navPreset:
+                                  id === 'top-nav'
+                                    ? 'top-nav'
+                                    : id === 'floating-rail'
+                                      ? 'icon-rail'
+                                      : p.navPreset === 'top-nav' || p.navPreset === 'icon-rail'
+                                        ? 'grouped-dropdown'
+                                        : p.navPreset,
+                              }))
+                            }
                           />
                           <span>{label}</span>
                         </label>

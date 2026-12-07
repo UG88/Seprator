@@ -10,7 +10,7 @@ import {
   contrastRatio,
   wcagGrade,
 } from '../data/themes';
-import { CardStyle, ControlDensity, LayoutMode, MobileNavMode, ThemeTokens, WallpaperId } from '../types/seprator';
+import { CardStyle, ControlDensity, LayoutMode, MobileNavMode, NavPreset, ProfilePosition, ThemeTokens, WallpaperId } from '../types/seprator';
 
 const COLOR_FIELDS: { key: keyof ThemeTokens; label: string }[] = [
   { key: 'primary', label: 'Primary Accent' },
@@ -343,7 +343,20 @@ export const ThemeEditorPage: React.FC = () => {
                     name="layout-mode"
                     className="seprator-radio"
                     checked={tokens.layoutMode === m.id}
-                    onChange={() => setTokens((p) => ({ ...p, layoutMode: m.id }))}
+                    onChange={() =>
+                      setTokens((p) => ({
+                        ...p,
+                        layoutMode: m.id,
+                        navPreset:
+                          m.id === 'top-nav'
+                            ? 'top-nav'
+                            : m.id === 'floating-rail'
+                              ? 'icon-rail'
+                              : p.navPreset === 'top-nav' || p.navPreset === 'icon-rail'
+                                ? 'grouped-dropdown'
+                                : p.navPreset,
+                      }))
+                    }
                   />
                   <div>
                     <div className="font-medium">{m.label}</div>
@@ -351,6 +364,76 @@ export const ThemeEditorPage: React.FC = () => {
                   </div>
                 </label>
               ))}
+            </div>
+            <div className="mt-3 mb-2 text-xs font-semibold text-seprator-text">Navbar Preset &amp; Profile Position</div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    ['grouped-dropdown', 'Grouped'],
+                    ['flat-sidebar', 'Flat'],
+                    ['icon-rail', 'Icon Rail'],
+                    ['top-nav', 'Top Nav'],
+                  ] as [NavPreset, string][]
+                ).map(([id, label]) => (
+                  <label
+                    key={id}
+                    className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-xs transition-colors ${
+                      (tokens.navPreset ?? 'grouped-dropdown') === id
+                        ? 'border-seprator-primary bg-seprator-primary/15 text-seprator-text'
+                        : 'border-seprator-border bg-seprator-surface/60 text-seprator-muted hover:text-seprator-text'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="editor-nav-preset"
+                      className="seprator-radio"
+                      checked={(tokens.navPreset ?? 'grouped-dropdown') === id}
+                      onChange={() =>
+                        setTokens((p) => ({
+                          ...p,
+                          navPreset: id,
+                          layoutMode:
+                            id === 'top-nav'
+                              ? 'top-nav'
+                              : id === 'icon-rail'
+                                ? 'floating-rail'
+                                : p.layoutMode === 'top-nav'
+                                  ? 'docked-sidebar'
+                                  : p.layoutMode,
+                        }))
+                      }
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    ['top', 'Profile: Top'],
+                    ['sidebar-bottom', 'Profile: Sidebar'],
+                  ] as [ProfilePosition, string][]
+                ).map(([id, label]) => (
+                  <label
+                    key={id}
+                    className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-xs transition-colors ${
+                      tokens.profilePosition === id
+                        ? 'border-seprator-primary bg-seprator-primary/15 text-seprator-text'
+                        : 'border-seprator-border bg-seprator-surface/60 text-seprator-muted hover:text-seprator-text'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="editor-profile-pos"
+                      className="seprator-radio"
+                      checked={tokens.profilePosition === id}
+                      onChange={() => setTokens((p) => ({ ...p, profilePosition: id }))}
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
             </div>
             <div className="mt-3 mb-2 text-xs font-semibold text-seprator-text">Mobile Navigation (&lt; 768px)</div>
             <div className="grid gap-2 sm:grid-cols-2">
