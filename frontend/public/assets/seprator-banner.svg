@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" fill="none">
+  <defs>
+    <linearGradient id="sep-bg-grad" x1="0" y1="0" x2="1200" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#09090B" />
+      <stop offset="55%" stop-color="#111118" />
+      <stop offset="100%" stop-color="#0B1220" />
+    </linearGradient>
+    <radialGradient id="sep-glow-1" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(220 180) rotate(25) scale(340 240)">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="#6366F1" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="sep-glow-2" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(1020 90) rotate(-20) scale(300 220)">
+      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#22D3EE" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="sep-ban-a" x1="100" y1="90" x2="240" y2="230" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#818CF8" />
+      <stop offset="55%" stop-color="#6366F1" />
+      <stop offset="100%" stop-color="#22D3EE" />
+    </linearGradient>
+    <linearGradient id="sep-ban-b" x1="240" y1="90" x2="100" y2="230" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE" />
+      <stop offset="100%" stop-color="#4F46E5" />
+    </linearGradient>
+    <pattern id="sep-grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#27272A" stroke-width="1" stroke-opacity="0.35" />
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="360" rx="20" fill="url(#sep-bg-grad)" />
+  <rect width="1200" height="360" rx="20" fill="url(#sep-grid)" />
+  <rect width="1200" height="360" rx="20" fill="url(#sep-glow-1)" />
+  <rect width="1200" height="360" rx="20" fill="url(#sep-glow-2)" />
+  <rect x="1" y="1" width="1198" height="358" rx="19" stroke="#27272A" stroke-width="2" />
+
+  <!-- Mark -->
+  <rect x="88" y="96" width="168" height="168" rx="38" fill="#111115" stroke="#27272A" stroke-width="2.5" />
+  <path d="M132 132H208C212.418 132 216 135.582 216 140V154C216 156.829 214.505 159.446 212.07 160.883L160.07 191.573C157.625 193.016 154.588 193.03 152.13 191.61L128.13 177.75C125.575 176.275 124 173.549 124 170.6V140C124 135.582 127.582 132 132 132Z" fill="url(#sep-ban-a)" />
+  <path d="M212 228H136C131.582 228 128 224.418 128 220V206C128 203.171 129.495 200.554 131.93 199.117L183.93 168.427C186.375 166.984 189.412 166.97 191.87 168.39L215.87 182.25C218.425 183.725 220 186.451 220 189.4V220C220 224.418 216.418 228 212 228Z" fill="url(#sep-ban-b)" />
+
+  <!-- Title & Tagline -->
+  <text x="296" y="168" fill="#FAFAFA" font-family="'Poppins', 'Inter', system-ui, -apple-system, sans-serif" font-size="68" font-weight="800" letter-spacing="5">SEPRATOR</text>
+  <text x="300" y="210" fill="#A1A1AA" font-family="'Poppins', 'Inter', system-ui, -apple-system, sans-serif" font-size="22" font-weight="500" letter-spacing="0.5">Isolated, modular game &amp; application server orchestration.</text>
+
+  <!-- Metadata Pills -->
+  <rect x="300" y="236" width="118" height="32" rx="8" fill="#18181B" stroke="#27272A" stroke-width="1.5" />
+  <text x="359" y="256" text-anchor="middle" fill="#22D3EE" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="13" font-weight="600">v1.0.0</text>
+
+  <rect x="430" y="236" width="210" height="32" rx="8" fill="#18181B" stroke="#27272A" stroke-width="1.5" />
+  <text x="535" y="256" text-anchor="middle" fill="#818CF8" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="13" font-weight="600">UNTILGAMER (UG88)</text>
+</svg>

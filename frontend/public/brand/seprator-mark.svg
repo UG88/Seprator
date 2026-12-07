@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <linearGradient id="seprator-grad-a" x1="16" y1="16" x2="112" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#818CF8" />
+      <stop offset="55%" stop-color="#6366F1" />
+      <stop offset="100%" stop-color="#22D3EE" />
+    </linearGradient>
+    <linearGradient id="seprator-grad-b" x1="112" y1="16" x2="16" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE" />
+      <stop offset="100%" stop-color="#4F46E5" />
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="#111115" stroke="#27272A" stroke-width="2" />
+  <!-- Upper separated blade -->
+  <path d="M36 32H88C91.3137 32 94 34.6863 94 38V48C94 50.1217 92.8787 52.0846 91.0528 53.1623L55.0528 74.4123C53.2189 75.4948 50.9412 75.5056 49.0972 74.4406L33.0972 65.2029C31.1811 64.0966 30 62.0522 30 59.8404V38C30 34.6863 32.6863 32 36 32Z" fill="url(#seprator-grad-a)" />
+  <!-- Lower separated blade -->
+  <path d="M92 96H40C36.6863 96 34 93.3137 34 90V80C34 77.8783 35.1213 75.9154 36.9472 74.8377L72.9472 53.5877C74.7811 52.5052 77.0588 52.4944 78.9028 53.5594L94.9028 62.7971C96.8189 63.9034 98 65.9478 98 68.1596V90C98 93.3137 95.3137 96 92 96Z" fill="url(#seprator-grad-b)" />
+</svg>

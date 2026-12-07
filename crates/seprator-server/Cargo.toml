@@ -1,0 +1,33 @@
+[package]
+name = "seprator-server"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Seprator axum/tokio sidecar daemon (sepratord) for theme CSS, addons, compat detection, telemetry SSE, media, and PWA manifest"
+
+[[bin]]
+name = "sepratord"
+path = "src/main.rs"
+
+[dependencies]
+seprator-core = { path = "../seprator-core" }
+seprator-compat = { path = "../seprator-compat" }
+axum = "0.8"
+tokio = { workspace = true }
+tokio-stream = "0.1"
+tower = { workspace = true }
+tower-http = { version = "0.6", features = ["cors", "fs", "trace", "compression-gzip", "compression-br"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+http-body-util = "0.1"

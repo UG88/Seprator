@@ -1,0 +1,31 @@
+# Build & dependency artifacts
+target/
+**/target/
+node_modules/
+**/node_modules/
+frontend/dist/
+.pnpm-store/
+*.tsbuildinfo
+
+# Legacy backup & local test sandboxes
+pterodactyl/
+.local-test/
+.seprator-backups/
+
+# Archives, keys, secrets & environment files
+*.tar.gz
+*.zip
+*.key
+*.pem
+.env
+.env.*
+!.env.example
+
+# Runtime state & logs
+*.log
+seprator-theme.json
+seprator-panel-settings.json
+
+# OS / Editor
+.DS_Store
+Thumbs.db

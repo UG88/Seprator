@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 96" width="420" height="96" fill="none">
+  <defs>
+    <linearGradient id="sep-logo-a" x1="12" y1="12" x2="84" y2="84" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#818CF8" />
+      <stop offset="55%" stop-color="#6366F1" />
+      <stop offset="100%" stop-color="#22D3EE" />
+    </linearGradient>
+    <linearGradient id="sep-logo-b" x1="84" y1="12" x2="12" y2="84" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE" />
+      <stop offset="100%" stop-color="#4F46E5" />
+    </linearGradient>
+  </defs>
+  <!-- Brand Mark -->
+  <rect x="8" y="8" width="80" height="80" rx="20" fill="#111115" stroke="#27272A" stroke-width="2" />
+  <path d="M27 25H63C65.2091 25 67 26.7909 67 29V36C67 37.4145 66.2525 38.7231 65.0352 39.4415L41.0352 53.6082C39.8126 54.3299 38.2941 54.3371 37.0648 53.6271L26.0648 47.2747C24.7874 46.5372 24 45.1743 24 43.6997V29C24 26.7909 25.7909 25 27 25Z" fill="url(#sep-logo-a)" />
+  <path d="M69 71H33C30.7909 71 29 69.2091 29 67V60C29 58.5855 29.7475 57.2769 30.9648 56.5585L54.9648 42.3918C56.1874 41.6701 57.7059 41.6629 58.9352 42.3729L69.9352 48.7253C71.2126 49.4628 72 50.8257 72 52.3003V67C72 69.2091 70.2091 71 69 71Z" fill="url(#sep-logo-b)" />
+  <!-- Wordmark -->
+  <text x="108" y="57" fill="#FAFAFA" font-family="'Poppins', 'Inter', system-ui, -apple-system, sans-serif" font-size="38" font-weight="800" letter-spacing="3">SEPRATOR</text>
+  <text x="110" y="76" fill="#A1A1AA" font-family="'JetBrains Mono', ui-monospace, monospace" font-size="11" font-weight="500" letter-spacing="2.5">SERVER CONTROL PLATFORM</text>
+</svg>

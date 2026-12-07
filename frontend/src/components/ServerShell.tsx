@@ -1,0 +1,236 @@
+import React, { useEffect, useState } from 'react';
+import { NavLink, useParams } from 'react-router-dom';
+import {
+  Activity,
+  Archive,
+  ArrowLeft,
+  ChevronDown,
+  ChevronRight,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Database,
+  FolderOpen,
+  Network,
+  PlayCircle,
+  Settings,
+  Terminal,
+  Users,
+  Clock,
+} from 'lucide-react';
+import { PteroServer, getServer } from '../api/pterodactyl';
+import { useSepratorTheme } from '../context/ThemeContext';
+import { BrandLogo } from './BrandLogo';
+
+interface ServerShellProps {
+  sectionTitle: string;
+  children: (ctx: { server: PteroServer | null; loading: boolean; error: string | null; reload: () => void }) => React.ReactNode;
+}
+
+export const ServerShell: React.FC<ServerShellProps> = ({ sectionTitle, children }) => {
+  const { id = '' } = useParams<{ id: string }>();
+  const { tokens, siteName, logoUrl } = useSepratorTheme();
+  const [server, setServer] = useState<PteroServer | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = () => {
+    if (!id) return;
+    setLoading(true);
+    setError(null);
+    getServer(id)
+      .then((s) => setServer(s))
+      .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Failed to load server'))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    load();
+  }, [id]);
+
+  const displayBrand = (siteName.trim() || 'SEPRATOR').toUpperCase();
+
+  const navItems: Array<{
+    to: string;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    end?: boolean;
+    group: 'GENERAL' | 'MANAGEMENT' | 'CONFIGURATION' | 'SYSTEM';
+  }> = [
+    { to: `/server/${id}`, label: 'Console', icon: Terminal, end: true, group: 'GENERAL' },
+    { to: `/server/${id}/activity`, label: 'Activity', icon: Activity, group: 'GENERAL' },
+    { to: `/server/${id}/files`, label: 'Files', icon: FolderOpen, group: 'MANAGEMENT' },
+    { to: `/server/${id}/databases`, label: 'Databases', icon: Database, group: 'MANAGEMENT' },
+    { to: `/server/${id}/schedules`, label: 'Schedules', icon: Clock, group: 'MANAGEMENT' },
+    { to: `/server/${id}/users`, label: 'Users', icon: Users, group: 'MANAGEMENT' },
+    { to: `/server/${id}/backups`, label: 'Backups', icon: Archive, group: 'CONFIGURATION' },
+    { to: `/server/${id}/network`, label: 'Network', icon: Network, group: 'CONFIGURATION' },
+    { to: `/server/${id}/startup`, label: 'Startup', icon: PlayCircle, group: 'CONFIGURATION' },
+    { to: `/server/${id}/settings`, label: 'Settings', icon: Settings, group: 'SYSTEM' },
+  ];
+
+  const navPreset = tokens.navPreset ?? 'grouped-dropdown';
+  const isTopbar = tokens.serverPageLayout === 'topbar' || navPreset === 'top-nav';
+  const [iconView, setIconView] = useState(navPreset === 'icon-rail');
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
+    GENERAL: true,
+    MANAGEMENT: true,
+    CONFIGURATION: true,
+    SYSTEM: true,
+  });
+
+  useEffect(() => {
+    setIconView(navPreset === 'icon-rail');
+  }, [navPreset]);
+
+  const toggleGroup = (g: string) => setOpenGroups((p) => ({ ...p, [g]: !p[g] }));
+
+  return (
+    <div className={`relative z-10 flex min-h-screen flex-col ${isTopbar ? '' : 'md:flex-row'}`}>
+      {/* Left Server Sidebar or Topbar */}
+      <aside
+        className={
+          isTopbar
+            ? 'w-full shrink-0 border-b border-seprator-border bg-seprator-sidebar backdrop-blur-xl'
+            : `w-full shrink-0 border-b border-seprator-border bg-seprator-sidebar backdrop-blur-xl transition-all duration-200 md:sticky md:top-0 md:flex md:h-screen md:flex-col md:border-r md:border-b-0 ${
+                iconView ? 'md:w-16' : 'md:w-60'
+              }`
+        }
+      >
+        <div className="flex h-14 items-center justify-between border-b border-seprator-border px-4">
+          <NavLink to="/" className="flex min-w-0 items-center gap-2.5">
+            <BrandLogo src={logoUrl} alt={displayBrand} sizeClassName="h-7 w-7 sm:h-8 sm:w-8" />
+            {(!iconView || isTopbar) && (
+              <span className="truncate font-display text-sm font-bold tracking-wider text-seprator-text">
+                {displayBrand}
+              </span>
+            )}
+          </NavLink>
+          {!isTopbar && (
+            <button
+              type="button"
+              onClick={() => setIconView((v) => !v)}
+              title={iconView ? 'Expand Sidebar' : 'Icon View'}
+              aria-label={iconView ? 'Expand Sidebar' : 'Switch to Icon View'}
+              className="hidden rounded-lg p-1.5 text-seprator-muted hover:bg-seprator-surface hover:text-seprator-text md:inline-flex"
+            >
+              {iconView ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+            </button>
+          )}
+          <NavLink
+            to="/"
+            className={`inline-flex items-center gap-1 rounded-md border border-seprator-border bg-seprator-surface px-2.5 py-1 text-[11px] text-seprator-muted hover:text-seprator-text ${
+              isTopbar ? '' : 'md:hidden'
+            }`}
+          >
+            <ArrowLeft className="h-3 w-3" /> Back to Dashboard
+          </NavLink>
+        </div>
+
+        {!isTopbar && (
+          <div className="hidden p-3 md:block">
+            <NavLink
+              to="/"
+              title={iconView ? 'Back to Dashboard' : undefined}
+              className={`flex w-full items-center ${iconView ? 'justify-center px-2' : 'gap-2 px-3'} rounded-lg border border-seprator-border bg-seprator-surface/70 py-2 text-xs font-medium text-seprator-muted transition-colors hover:border-seprator-primary hover:text-seprator-text`}
+            >
+              <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+              {!iconView && <span>Back to Dashboard</span>}
+            </NavLink>
+          </div>
+        )}
+
+        <nav
+          className={
+            isTopbar
+              ? 'flex gap-1 overflow-x-auto px-4 py-2'
+              : 'seprator-scroll-contain flex gap-1 overflow-x-auto px-3 py-2 md:flex-1 md:flex-col md:overflow-y-auto md:py-1'
+          }
+        >
+          {!isTopbar && !iconView && navPreset === 'grouped-dropdown' ? (
+            (['GENERAL', 'MANAGEMENT', 'CONFIGURATION', 'SYSTEM'] as const).map((group) => (
+              <div key={group} className="hidden md:block md:space-y-0.5 md:pb-2">
+                <button
+                  type="button"
+                  onClick={() => toggleGroup(group)}
+                  className="flex w-full items-center justify-between px-2 py-1 font-mono text-[10px] font-semibold tracking-wider text-seprator-subtle hover:text-seprator-text"
+                >
+                  <span>{group}</span>
+                  <ChevronDown
+                    className={`h-3 w-3 transition-transform ${openGroups[group] ? '' : '-rotate-90'}`}
+                  />
+                </button>
+                {openGroups[group] &&
+                  navItems
+                    .filter((item) => item.group === group)
+                    .map(({ to, label, icon: Icon, end }) => (
+                      <NavLink
+                        key={to}
+                        to={to}
+                        end={end}
+                        className={({ isActive }) =>
+                          `flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+                            isActive
+                              ? 'bg-seprator-primary text-white shadow-sm'
+                              : 'text-seprator-muted hover:bg-seprator-surface hover:text-seprator-text'
+                          }`
+                        }
+                      >
+                        <Icon className="h-3.5 w-3.5 shrink-0" />
+                        <span>{label}</span>
+                      </NavLink>
+                    ))}
+              </div>
+            ))
+          ) : null}
+          {navItems.map(({ to, label, icon: Icon, end }) => (
+            <NavLink
+              key={to}
+              to={to}
+              end={end}
+              title={iconView && !isTopbar ? label : undefined}
+              className={({ isActive }) =>
+                `${!isTopbar && !iconView && navPreset === 'grouped-dropdown' ? 'md:hidden ' : ''}flex shrink-0 items-center ${
+                  iconView && !isTopbar ? 'md:justify-center md:px-2' : 'gap-2.5 px-3'
+                } rounded-lg py-2 text-xs font-medium transition-colors ${
+                  isActive
+                    ? 'bg-seprator-primary text-white shadow-sm'
+                    : 'text-seprator-muted hover:bg-seprator-surface hover:text-seprator-text'
+                }`
+              }
+            >
+              <Icon className="h-3.5 w-3.5 shrink-0" />
+              {(!iconView || isTopbar) && <span>{label}</span>}
+            </NavLink>
+          ))}
+        </nav>
+      </aside>
+
+      {/* Main Content */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="seprator-navbar sticky top-0 z-20 flex h-14 items-center justify-between border-b border-seprator-border px-4 md:px-6">
+          <div className="flex min-w-0 items-center gap-1.5 text-xs">
+            <NavLink to="/" className="text-seprator-muted hover:text-seprator-text">
+              Dashboard
+            </NavLink>
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-seprator-subtle" />
+            <span className="truncate font-semibold text-seprator-text">
+              {server?.name ?? id}
+            </span>
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-seprator-subtle" />
+            <span className="font-mono text-seprator-cyan">{sectionTitle}</span>
+          </div>
+
+          {server && (
+            <span className="hidden rounded-full border border-seprator-border bg-seprator-surface px-2.5 py-0.5 font-mono text-[10px] text-seprator-muted sm:inline">
+              {server.node}
+            </span>
+          )}
+        </header>
+
+        <main className="mx-auto w-full max-w-7xl min-w-0 flex-1 p-4 md:p-6">
+          {children({ server, loading, error, reload: load })}
+        </main>
+      </div>
+    </div>
+  );
+};

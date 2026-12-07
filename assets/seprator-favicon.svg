@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="sep-fav-a" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#818CF8" />
+      <stop offset="55%" stop-color="#6366F1" />
+      <stop offset="100%" stop-color="#22D3EE" />
+    </linearGradient>
+    <linearGradient id="sep-fav-b" x1="56" y1="8" x2="8" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE" />
+      <stop offset="100%" stop-color="#4F46E5" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="#09090B" stroke="#27272A" stroke-width="2" />
+  <path d="M18 16H45C46.6569 16 48 17.3431 48 19V24C48 25.0609 47.4393 26.0423 46.5264 26.5812L27.5264 37.7962C26.6095 38.3374 25.4706 38.3428 24.5486 37.8103L16.5486 33.1915C15.5906 32.6383 15 31.6161 15 30.5102V19C15 17.3431 16.3431 16 18 16Z" fill="url(#sep-fav-a)" />
+  <path d="M46 48H19C17.3431 48 16 46.6569 16 45V40C16 38.9391 16.5607 37.9577 17.4736 37.4188L36.4736 26.2038C37.3905 25.6626 38.5294 25.6572 39.4514 26.1897L47.4514 30.8085C48.4094 31.3617 49 32.3839 49 33.4898V45C49 46.6569 47.6569 48 46 48Z" fill="url(#sep-fav-b)" />
+</svg>
