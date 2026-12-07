@@ -16,11 +16,14 @@ import {
   FolderPlus,
   Home,
   Pencil,
+  Redo2,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
   Shield,
   Trash2,
+  Undo2,
   Upload,
   X,
 } from 'lucide-react';
@@ -194,6 +197,8 @@ export const FilesPage: React.FC = () => {
 
   // Code editor modal
   const [editingFile, setEditingFile] = useState<string | null>(null);
+  const [editorFilenameDraft, setEditorFilenameDraft] = useState('');
+  const [editingFilename, setEditingFilename] = useState(false);
   const [initialContent, setInitialContent] = useState('');
   const [fileContent, setFileContent] = useState('');
   const [loadingFile, setLoadingFile] = useState(false);
@@ -282,7 +287,10 @@ export const FilesPage: React.FC = () => {
   };
 
   const openEditor = async (targetPath: string, initialText?: string) => {
+    const base = targetPath.split('/').pop() || targetPath;
     setEditingFile(targetPath);
+    setEditorFilenameDraft(base);
+    setEditingFilename(false);
     setError(null);
     if (initialText !== undefined) {
       setInitialContent(initialText);
@@ -312,20 +320,35 @@ export const FilesPage: React.FC = () => {
     await openEditor(joinPath(directory, item.name));
   };
 
-  const handleSaveFile = useCallback(async () => {
-    if (!editingFile || savingFile || loadingFile) return;
+  const handleSaveFile = useCallback(async (): Promise<boolean> => {
+    if (!editingFile || savingFile || loadingFile) return false;
     setSavingFile(true);
     setError(null);
     try {
-      await writeFileContents(id, editingFile, fileContent);
+      let activePath = editingFile;
+      if (fileContent !== initialContent || editorFilenameDraft.trim() === '') {
+        await writeFileContents(id, activePath, fileContent);
+      }
+      const currentBase = activePath.split('/').pop() || '';
+      const nextBase = editorFilenameDraft.trim();
+      if (nextBase && nextBase !== currentBase) {
+        const dirOfFile = parentDir(activePath);
+        await renameFile(id, dirOfFile, currentBase, nextBase);
+        activePath = joinPath(dirOfFile, nextBase);
+        setEditingFile(activePath);
+        setEditorFilenameDraft(nextBase);
+      }
+      setEditingFilename(false);
       setInitialContent(fileContent);
       await loadDirectory(directory);
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save file');
+      return false;
     } finally {
       setSavingFile(false);
     }
-  }, [directory, editingFile, fileContent, id, loadDirectory, loadingFile, savingFile]);
+  }, [directory, editingFile, editorFilenameDraft, fileContent, id, initialContent, loadDirectory, loadingFile, savingFile]);
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -575,7 +598,11 @@ export const FilesPage: React.FC = () => {
     });
   };
 
-  const isDirty = fileContent !== initialContent;
+  const currentEditorBase = editingFile ? editingFile.split('/').pop() || '' : '';
+  const isFilenameDirty = Boolean(
+    editingFile && editorFilenameDraft.trim() && editorFilenameDraft.trim() !== currentEditorBase
+  );
+  const isDirty = fileContent !== initialContent || isFilenameDirty;
 
   return (
     <ServerShell sectionTitle="Files">
@@ -1150,11 +1177,39 @@ export const FilesPage: React.FC = () => {
                 <div className="seprator-glass flex h-[85vh] w-[calc(100%-2rem)] max-w-5xl flex-col overflow-hidden">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-seprator-border px-4 py-3">
                     <div className="flex min-w-0 items-center gap-2">
-                      <span className="truncate font-mono text-xs font-semibold text-seprator-text">
-                        {editingFile}
-                      </span>
+                      {editingFilename ? (
+                        <input
+                          type="text"
+                          autoFocus
+                          value={editorFilenameDraft}
+                          onChange={(e) => setEditorFilenameDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              setEditingFilename(false);
+                            } else if (e.key === 'Escape') {
+                              setEditorFilenameDraft(currentEditorBase);
+                              setEditingFilename(false);
+                            }
+                          }}
+                          onBlur={() => setEditingFilename(false)}
+                          className="seprator-input min-w-[180px] py-0.5 font-mono text-xs"
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setEditingFilename(true)}
+                          title="Click to rename file"
+                          className="inline-flex min-w-0 items-center gap-1.5 rounded px-1.5 py-0.5 font-mono text-xs font-semibold text-seprator-text hover:bg-seprator-surface"
+                        >
+                          <span className="truncate">
+                            {joinPath(parentDir(editingFile), editorFilenameDraft.trim() || currentEditorBase)}
+                          </span>
+                          <Pencil className="h-3 w-3 shrink-0 text-seprator-subtle" />
+                        </button>
+                      )}
                       <span className="rounded border border-seprator-border bg-seprator-surface px-2 py-0.5 font-mono text-[10px] text-seprator-cyan">
-                        {detectLanguage(editingFile)}
+                        {detectLanguage(editorFilenameDraft.trim() || editingFile)}
                       </span>
                       {isDirty && (
                         <span className="rounded bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
@@ -1162,7 +1217,39 @@ export const FilesPage: React.FC = () => {
                         </span>
                       )}
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={loadingFile}
+                        onClick={() => editorRef.current?.undo()}
+                        title="Undo (Ctrl+Z)"
+                        className="seprator-btn rounded-lg border border-seprator-border bg-seprator-surface p-1.5 text-seprator-muted hover:border-seprator-primary hover:text-seprator-text disabled:opacity-50"
+                      >
+                        <Undo2 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={loadingFile}
+                        onClick={() => editorRef.current?.redo()}
+                        title="Redo (Ctrl+Y)"
+                        className="seprator-btn rounded-lg border border-seprator-border bg-seprator-surface p-1.5 text-seprator-muted hover:border-seprator-primary hover:text-seprator-text disabled:opacity-50"
+                      >
+                        <Redo2 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={loadingFile || !isDirty}
+                        onClick={() => {
+                          setFileContent(initialContent);
+                          setEditorFilenameDraft(currentEditorBase);
+                          setEditingFilename(false);
+                        }}
+                        title="Revert to last saved state"
+                        className="seprator-btn inline-flex items-center gap-1 rounded-lg border border-seprator-border bg-seprator-surface px-2 py-1 text-[11px] font-medium text-seprator-muted hover:border-seprator-primary hover:text-seprator-text disabled:opacity-40"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>Revert</span>
+                      </button>
                       <div className="inline-flex items-center rounded-lg border border-seprator-border bg-seprator-surface text-[11px]">
                         <button
                           type="button"
@@ -1236,7 +1323,7 @@ export const FilesPage: React.FC = () => {
                         <CodeEditor
                           ref={editorRef}
                           value={fileContent}
-                          filename={editingFile}
+                          filename={editorFilenameDraft.trim() || editingFile}
                           fontSize={editorFontSize}
                           wordWrap={editorWordWrap}
                           onChange={setFileContent}
@@ -1262,8 +1349,8 @@ export const FilesPage: React.FC = () => {
                         type="button"
                         disabled={loadingFile || savingFile}
                         onClick={async () => {
-                          await handleSaveFile();
-                          setEditingFile(null);
+                          const ok = await handleSaveFile();
+                          if (ok) setEditingFile(null);
                         }}
                         className="seprator-btn inline-flex items-center gap-1.5 rounded-lg border border-seprator-border bg-seprator-surface px-3 py-1.5 text-xs font-medium text-seprator-text hover:border-seprator-primary disabled:opacity-50"
                       >
@@ -1276,7 +1363,7 @@ export const FilesPage: React.FC = () => {
                         className="seprator-btn inline-flex items-center gap-1.5 rounded-lg bg-seprator-primary px-4 py-1.5 text-xs font-semibold text-white hover:bg-seprator-primary-hover disabled:opacity-50"
                       >
                         <Save className="h-3.5 w-3.5" />
-                        <span>{savingFile ? 'Saving...' : 'Save'}</span>
+                        <span>{savingFile ? 'Saving...' : 'Save & Continue'}</span>
                       </button>
                     </div>
                   </div>

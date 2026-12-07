@@ -99,9 +99,53 @@ function ansi256ToCss(n: number): string {
   return `rgb(${steps[r]},${steps[g]},${steps[b]})`;
 }
 
+const MC_COLORS: Record<string, string> = {
+  '0': '#000000',
+  '1': '#3b82f6',
+  '2': '#22c55e',
+  '3': '#06b6d4',
+  '4': '#ef4444',
+  '5': '#d946ef',
+  '6': '#f59e0b',
+  '7': '#d4d4d8',
+  '8': '#71717a',
+  '9': '#60a5fa',
+  a: '#4ade80',
+  b: '#22d3ee',
+  c: '#f87171',
+  d: '#e879f9',
+  e: '#facc15',
+  f: '#ffffff',
+};
+
 function ansiToSpans(line: string): React.ReactNode {
+  // eslint-disable-next-line no-control-regex
   const cleaned = line.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').replace(/\r/g, '');
-  const regex = /\x1b\[([0-9;]*)([A-Za-z])/g;
+  // eslint-disable-next-line no-control-regex
+  const hasCodes = /\x1b\[|\u00a7[0-9a-fklmnor]/i.test(cleaned);
+  if (!hasCodes) {
+    const levelMatch = cleaned.match(/^(\[[^\]]*\b(?:ERROR|FATAL|SEVERE|WARN|WARNING|INFO)\b[^\]]*\])(.*)$/i);
+    if (levelMatch) {
+      const tag = levelMatch[1];
+      const upper = tag.toUpperCase();
+      const cls =
+        upper.includes('ERROR') || upper.includes('FATAL') || upper.includes('SEVERE')
+          ? 'text-rose-400 font-semibold'
+          : upper.includes('WARN')
+            ? 'text-amber-300 font-semibold'
+            : 'text-sky-300';
+      return (
+        <>
+          <span className={cls}>{tag}</span>
+          {levelMatch[2]}
+        </>
+      );
+    }
+    return cleaned || ' ';
+  }
+
+  // eslint-disable-next-line no-control-regex
+  const regex = /\x1b\[([0-9;]*)([A-Za-z])|\u00a7([0-9a-fklmnor])/gi;
   const nodes: React.ReactNode[] = [];
   let lastIndex = 0;
   let fg: string | undefined;
@@ -110,13 +154,15 @@ function ansiToSpans(line: string): React.ReactNode {
   let dim = false;
   let italic = false;
   let underline = false;
+  let strike = false;
   let key = 0;
 
   const pushText = (text: string) => {
     if (!text) return;
-    if (!fg && !bg && !bold && !dim && !italic && !underline) {
+    if (!fg && !bg && !bold && !dim && !italic && !underline && !strike) {
       nodes.push(text);
     } else {
+      const dec = [underline ? 'underline' : '', strike ? 'line-through' : ''].filter(Boolean).join(' ') || undefined;
       nodes.push(
         <span
           key={key++}
@@ -126,7 +172,7 @@ function ansiToSpans(line: string): React.ReactNode {
             fontWeight: bold ? 700 : undefined,
             opacity: dim ? 0.65 : undefined,
             fontStyle: italic ? 'italic' : undefined,
-            textDecoration: underline ? 'underline' : undefined,
+            textDecoration: dec,
           }}
         >
           {text}
@@ -139,6 +185,25 @@ function ansiToSpans(line: string): React.ReactNode {
   while ((match = regex.exec(cleaned)) !== null) {
     pushText(cleaned.slice(lastIndex, match.index));
     lastIndex = regex.lastIndex;
+    if (match[3]) {
+      const mc = match[3].toLowerCase();
+      if (mc === 'r') {
+        fg = undefined;
+        bg = undefined;
+        bold = false;
+        dim = false;
+        italic = false;
+        underline = false;
+        strike = false;
+      } else if (mc === 'l') bold = true;
+      else if (mc === 'o') italic = true;
+      else if (mc === 'n') underline = true;
+      else if (mc === 'm') strike = true;
+      else if (MC_COLORS[mc]) {
+        fg = MC_COLORS[mc];
+      }
+      continue;
+    }
     if (match[2] !== 'm') continue;
     const parts = (match[1] || '0').split(';').map((s) => Number(s || 0));
     for (let i = 0; i < parts.length; i++) {
@@ -150,13 +215,16 @@ function ansiToSpans(line: string): React.ReactNode {
         dim = false;
         italic = false;
         underline = false;
+        strike = false;
       } else if (c === 1) bold = true;
       else if (c === 2) dim = true;
       else if (c === 3) italic = true;
       else if (c === 4) underline = true;
+      else if (c === 9) strike = true;
       else if (c === 22) { bold = false; dim = false; }
       else if (c === 23) italic = false;
       else if (c === 24) underline = false;
+      else if (c === 29) strike = false;
       else if (c >= 30 && c <= 37) fg = ANSI_16[c - 30];
       else if (c >= 90 && c <= 97) fg = ANSI_16[c - 90 + 8];
       else if (c === 39) fg = undefined;
@@ -240,8 +308,7 @@ const ConsoleView: React.FC<{ server: PteroServer }> = ({ server }) => {
               setWsState('connected');
               ws.send(JSON.stringify({ event: 'send logs', args: [null] }));
             } else if (msg.event === 'console output' && msg.args?.[0]) {
-              const clean = stripAnsi(msg.args[0]);
-              setLines((prev) => [...prev.slice(-400), clean]);
+              setLines((prev) => [...prev.slice(-400), msg.args![0]]);
             } else if (msg.event === 'status' && msg.args?.[0]) {
               const st = msg.args[0] as PteroResources['current_state'];
               setResources((prev) => (prev ? { ...prev, current_state: st } : prev));
@@ -327,7 +394,8 @@ const ConsoleView: React.FC<{ server: PteroServer }> = ({ server }) => {
   };
 
   const handleDownloadLog = () => {
-    const blob = new Blob([lines.join('\n')], { type: 'text/plain' });
+    const plain = stripAnsi(lines.join('\n')).replace(/\u00a7[0-9a-fklmnor]/gi, '');
+    const blob = new Blob([plain], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -576,7 +644,7 @@ const ConsoleView: React.FC<{ server: PteroServer }> = ({ server }) => {
             <button
               type="button"
               onClick={() => {
-                navigator.clipboard?.writeText(lines.join('\n'));
+                navigator.clipboard?.writeText(stripAnsi(lines.join('\n')).replace(/\u00a7[0-9a-fklmnor]/gi, ''));
                 setCopiedLog(true);
                 setTimeout(() => setCopiedLog(false), 1200);
               }}

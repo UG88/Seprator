@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import { basicSetup } from 'codemirror';
+import { redo, undo } from '@codemirror/commands';
 import { Compartment, EditorState, Extension } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
@@ -15,6 +16,8 @@ import { oneDark } from '@codemirror/theme-one-dark';
 
 export interface CodeEditorHandle {
   openSearch: () => void;
+  undo: () => void;
+  redo: () => void;
 }
 
 interface CodeEditorProps {
@@ -89,6 +92,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
     const viewRef = useRef<EditorView | null>(null);
     const themeCompartmentRef = useRef(new Compartment());
     const wrapCompartmentRef = useRef(new Compartment());
+    const langCompartmentRef = useRef(new Compartment());
     const onChangeRef = useRef(onChange);
     const onSaveRef = useRef(onSave);
 
@@ -99,6 +103,18 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
       openSearch: () => {
         if (viewRef.current) {
           openSearchPanel(viewRef.current);
+          viewRef.current.focus();
+        }
+      },
+      undo: () => {
+        if (viewRef.current) {
+          undo(viewRef.current);
+          viewRef.current.focus();
+        }
+      },
+      redo: () => {
+        if (viewRef.current) {
+          redo(viewRef.current);
           viewRef.current.focus();
         }
       },
@@ -114,8 +130,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
           oneDark,
           themeCompartmentRef.current.of(buildEditorTheme(fontSize)),
           wrapCompartmentRef.current.of(wordWrap ? EditorView.lineWrapping : []),
+          langCompartmentRef.current.of(getLanguageExtension(filename)),
           search({ top: true }),
-          getLanguageExtension(filename),
           keymap.of([
             ...searchKeymap,
             {
@@ -141,8 +157,16 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(
         view.destroy();
         viewRef.current = null;
       };
-      // Recreate editor when switching file
+      // Mount once per modal open; language/theme/wrap reconfigure via Compartments
       // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      view.dispatch({
+        effects: langCompartmentRef.current.reconfigure(getLanguageExtension(filename)),
+      });
     }, [filename]);
 
     useEffect(() => {
