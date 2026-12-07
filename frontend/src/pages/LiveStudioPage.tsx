@@ -1324,6 +1324,10 @@ export const LiveStudioPage: React.FC = () => {
                           { value: 'icon-label', label: 'Icon + Label' },
                           { value: 'segmented', label: 'Segmented' },
                           { value: 'soft-pills', label: 'Soft Pills' },
+                          { value: 'solid-glow', label: 'Solid Glow' },
+                          { value: 'outline-neon', label: 'Outline Neon' },
+                          { value: 'split-manage', label: 'Split + Manage' },
+                          { value: 'minimal-ghost', label: 'Minimal Ghost' },
                         ]}
                       />
                     </div>

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Pencil, RotateCcw, Save, Search } from 'lucide-react';
+import { Check, Pencil, Plus, RotateCcw, Save, Search, Trash2 } from 'lucide-react';
 import { SAMPLE_SERVERS } from '../data/servers';
 import { ServerItem, ServerStatus } from '../types/seprator';
 import { PteroResources, getClientOverview, getServerResources, getSessionCache, setSessionCache } from '../api/pterodactyl';
@@ -24,7 +24,7 @@ import {
 import { useServerCardConfig } from '../context/ServerCardContext';
 
 type SortField = 'name' | 'cpu' | 'memory' | 'status';
-type EditorTab = 'layout' | 'buttons' | 'borders-bars' | 'fields';
+type EditorTab = 'presets' | 'layout' | 'buttons' | 'borders-bars' | 'fields';
 
 const GRID_COL_CLASSES: Record<GridColumnsOption, string> = {
   auto: 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-3',
@@ -207,8 +207,17 @@ export const DashboardPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<EditorTab>('layout');
   const [savedNotice, setSavedNotice] = useState(false);
 
-  const { cardConfig: config, setCardConfig: setConfig, resetCardConfig, saveCardConfig } =
-    useServerCardConfig();
+  const {
+    cardConfig: config,
+    setCardConfig: setConfig,
+    resetCardConfig,
+    saveCardConfig,
+    allCardPresets,
+    applyCardPreset,
+    saveCustomCardPreset,
+    deleteCustomCardPreset,
+  } = useServerCardConfig();
+  const [newPresetName, setNewPresetName] = useState('');
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -371,6 +380,7 @@ export const DashboardPage: React.FC = () => {
             <div className="flex flex-wrap gap-1">
               {(
                 [
+                  ['presets', 'Presets'],
                   ['layout', 'Layout'],
                   ['buttons', 'Buttons'],
                   ['borders-bars', 'Borders & Bars'],
@@ -410,6 +420,60 @@ export const DashboardPage: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {activeTab === 'presets' && (
+            <div className="space-y-4">
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                {allCardPresets.map((preset) => (
+                  <div
+                    key={preset.id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-seprator-border bg-seprator-surface/60 px-3 py-2 text-xs"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => applyCardPreset(preset.id)}
+                      className="min-w-0 flex-1 text-left font-medium text-seprator-text hover:text-seprator-primary-hover"
+                    >
+                      <div className="truncate">{preset.name}</div>
+                      <div className="truncate font-mono text-[10px] text-seprator-muted">
+                        {preset.config.cardLayout} • {preset.config.powerStyle}
+                      </div>
+                    </button>
+                    {preset.isCustom && (
+                      <button
+                        type="button"
+                        aria-label={`Delete ${preset.name}`}
+                        onClick={() => deleteCustomCardPreset(preset.id)}
+                        className="rounded p-1 text-rose-400 hover:bg-rose-500/15"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-2 border-t border-seprator-border pt-3">
+                <input
+                  type="text"
+                  value={newPresetName}
+                  onChange={(e) => setNewPresetName(e.target.value)}
+                  placeholder="Custom preset name..."
+                  className="seprator-input w-56 text-xs"
+                />
+                <button
+                  type="button"
+                  disabled={!newPresetName.trim()}
+                  onClick={() => {
+                    saveCustomCardPreset(newPresetName);
+                    setNewPresetName('');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-seprator-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-seprator-primary-hover disabled:opacity-40"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Save Custom Preset
+                </button>
+              </div>
+            </div>
+          )}
 
           {activeTab === 'layout' && (
             <div className="grid gap-4 md:grid-cols-3">
@@ -524,6 +588,10 @@ export const DashboardPage: React.FC = () => {
                       ['icon-label', 'Icon + Label'],
                       ['segmented', 'Segmented Bar'],
                       ['soft-pills', 'Soft Pills'],
+                      ['solid-glow', 'Solid Glow'],
+                      ['outline-neon', 'Outline Neon'],
+                      ['split-manage', 'Split + Manage'],
+                      ['minimal-ghost', 'Minimal Ghost'],
                     ] as [PowerButtonStyle, string][]
                   ).map(([id, label]) => (
                     <label
@@ -753,11 +821,19 @@ export const DashboardPage: React.FC = () => {
                 {(
                   [
                     ['showBanner', 'Banner Gradient'],
-                    ['showEggNode', 'Egg & Node Tag'],
+                    ['showStatusBadge', 'Status Badge'],
+                    ['showEgg', 'Egg / Runtime'],
+                    ['showNode', 'Node Name'],
+                    ['showUuid', 'Short ID (8 chars)'],
                     ['showAddress', 'Copyable IP:Port'],
-                    ['showMetrics', 'CPU / RAM / Disk Metrics'],
-                    ['showPlayersUptime', 'Player Count / Uptime'],
+                    ['showMetrics', 'Metrics Section'],
+                    ['showCpu', 'CPU Usage'],
+                    ['showMemory', 'Memory Usage'],
+                    ['showDisk', 'Disk Usage'],
+                    ['showLimits', 'Show / Limit'],
+                    ['showPlayersUptime', 'Status / Players'],
                     ['showPower', 'Inline Power Controls'],
+                    ['showManageButton', 'Manage Button'],
                   ] as [keyof ServerCardConfig, string][]
                 ).map(([key, label]) => (
                   <label

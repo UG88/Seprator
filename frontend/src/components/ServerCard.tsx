@@ -16,7 +16,15 @@ export type MetricDisplayFormat = 'bars' | 'pills' | 'rings';
 export type GridColumnsOption = 'auto' | '1' | '2' | '3' | '4';
 export type GridGapOption = 'tight' | 'normal' | 'relaxed';
 
-export type PowerButtonStyle = 'icon-only' | 'icon-label' | 'segmented' | 'soft-pills';
+export type PowerButtonStyle =
+  | 'icon-only'
+  | 'icon-label'
+  | 'segmented'
+  | 'soft-pills'
+  | 'solid-glow'
+  | 'outline-neon'
+  | 'split-manage'
+  | 'minimal-ghost';
 export type PowerButtonSize = 'compact' | 'standard';
 
 export type CardBorderStyle = 'solid' | 'dashed' | 'accent-rim' | 'glow' | 'none';
@@ -34,10 +42,19 @@ export interface ServerCardConfig {
   gridGap: GridGapOption;
   metricFormat: MetricDisplayFormat;
   showEggNode: boolean;
+  showStatusBadge: boolean;
+  showEgg: boolean;
+  showNode: boolean;
+  showUuid: boolean;
   showAddress: boolean;
   showMetrics: boolean;
+  showCpu: boolean;
+  showMemory: boolean;
+  showDisk: boolean;
+  showLimits: boolean;
   showPlayersUptime: boolean;
   showPower: boolean;
+  showManageButton: boolean;
   showBanner: boolean;
   // Power buttons
   powerStyle: PowerButtonStyle;
@@ -61,10 +78,19 @@ export const DEFAULT_SERVER_CARD_CONFIG: ServerCardConfig = {
   gridGap: 'normal',
   metricFormat: 'bars',
   showEggNode: true,
+  showStatusBadge: true,
+  showEgg: true,
+  showNode: true,
+  showUuid: false,
   showAddress: true,
   showMetrics: true,
+  showCpu: true,
+  showMemory: true,
+  showDisk: true,
+  showLimits: true,
   showPlayersUptime: true,
   showPower: true,
+  showManageButton: true,
   showBanner: true,
   powerStyle: 'icon-only',
   powerSize: 'compact',
@@ -188,7 +214,17 @@ export const ServerCard: React.FC<ServerCardProps> = ({
   const diskLimitLabel = s.diskLimitMb > 0 ? `${(s.diskLimitMb / 1024).toFixed(0)} GiB` : '∞';
   const addr = s.alias ?? s.allocation;
   const canClickCard = isLive && (config.openBehavior === 'both' || config.openBehavior === 'card');
-  const showManageBtn = isLive && (config.openBehavior === 'both' || config.openBehavior === 'button');
+  const showManageBtn =
+    isLive && config.showManageButton !== false && (config.openBehavior === 'both' || config.openBehavior === 'button');
+  const showEggFlag = config.showEggNode !== false && config.showEgg !== false;
+  const showNodeFlag = config.showEggNode !== false && config.showNode !== false;
+  const metaParts = [
+    showEggFlag ? s.egg : null,
+    showNodeFlag ? s.node : null,
+    config.showUuid ? s.id.slice(0, 8) : null,
+  ].filter(Boolean) as string[];
+  const metaLine = metaParts.join(' • ');
+  const showStatusBadge = config.showStatusBadge !== false;
 
   // Dynamic Card Border & Elevation Styling
   const cardBorderStyle: React.CSSProperties = {
@@ -243,18 +279,29 @@ export const ServerCard: React.FC<ServerCardProps> = ({
 
   const renderMetrics = () => {
     if (!config.showMetrics) return null;
+    const includeCpu = config.showCpu !== false;
+    const includeMem = config.showMemory !== false;
+    const includeDisk = config.showDisk !== false;
+    const withLimits = config.showLimits !== false;
+    if (!includeCpu && !includeMem && !includeDisk) return null;
 
     if (config.metricFormat === 'rings') {
       return (
         <div className="grid grid-cols-3 gap-2">
-          <RingGauge label="CPU" percent={cpuPct} sub={`${s.cpuPercent}%`} color="var(--seprator-primary)" />
-          <RingGauge
-            label="RAM"
-            percent={memPct}
-            sub={`${(s.memoryMb / 1024).toFixed(1)}G`}
-            color="var(--seprator-accent-cyan)"
-          />
-          <RingGauge label="Disk" percent={diskPct} sub={`${(s.diskMb / 1024).toFixed(0)}G`} color="#9ca3af" />
+          {includeCpu && (
+            <RingGauge label="CPU" percent={cpuPct} sub={`${s.cpuPercent}%`} color="var(--seprator-primary)" />
+          )}
+          {includeMem && (
+            <RingGauge
+              label="RAM"
+              percent={memPct}
+              sub={`${(s.memoryMb / 1024).toFixed(1)}G`}
+              color="var(--seprator-accent-cyan)"
+            />
+          )}
+          {includeDisk && (
+            <RingGauge label="Disk" percent={diskPct} sub={`${(s.diskMb / 1024).toFixed(0)}G`} color="#9ca3af" />
+          )}
         </div>
       );
     }
@@ -262,44 +309,67 @@ export const ServerCard: React.FC<ServerCardProps> = ({
     if (config.metricFormat === 'pills') {
       return (
         <div className="grid grid-cols-3 gap-2 text-center font-mono text-xs">
-          <div className="rounded-lg border border-seprator-border bg-seprator-surface/60 px-2 py-2">
-            <div className="text-[10px] text-seprator-muted">CPU</div>
-            <div className="mt-0.5 font-semibold tabular-nums text-seprator-text">{s.cpuPercent}%</div>
-          </div>
-          <div className="rounded-lg border border-seprator-border bg-seprator-surface/60 px-2 py-2">
-            <div className="text-[10px] text-seprator-muted">RAM</div>
-            <div className="mt-0.5 font-semibold tabular-nums text-seprator-cyan">
-              {(s.memoryMb / 1024).toFixed(1)}G
+          {includeCpu && (
+            <div className="rounded-lg border border-seprator-border bg-seprator-surface/60 px-2 py-2">
+              <div className="text-[10px] text-seprator-muted">CPU</div>
+              <div className="mt-0.5 font-semibold tabular-nums text-seprator-text">{s.cpuPercent}%</div>
             </div>
-          </div>
-          <div className="rounded-lg border border-seprator-border bg-seprator-surface/60 px-2 py-2">
-            <div className="text-[10px] text-seprator-muted">DISK</div>
-            <div className="mt-0.5 font-semibold tabular-nums text-seprator-text">
-              {s.diskLimitMb > 0 ? `${diskPct}%` : `${(s.diskMb / 1024).toFixed(1)}G`}
+          )}
+          {includeMem && (
+            <div className="rounded-lg border border-seprator-border bg-seprator-surface/60 px-2 py-2">
+              <div className="text-[10px] text-seprator-muted">RAM</div>
+              <div className="mt-0.5 font-semibold tabular-nums text-seprator-cyan">
+                {(s.memoryMb / 1024).toFixed(1)}G
+              </div>
             </div>
-          </div>
+          )}
+          {includeDisk && (
+            <div className="rounded-lg border border-seprator-border bg-seprator-surface/60 px-2 py-2">
+              <div className="text-[10px] text-seprator-muted">DISK</div>
+              <div className="mt-0.5 font-semibold tabular-nums text-seprator-text">
+                {s.diskLimitMb > 0 ? `${diskPct}%` : `${(s.diskMb / 1024).toFixed(1)}G`}
+              </div>
+            </div>
+          )}
         </div>
       );
     }
 
+    const barItems = [
+      includeCpu
+        ? {
+            label: 'CPU',
+            text: withLimits ? `${s.cpuPercent}% / ${cpuLimitLabel}` : `${s.cpuPercent}%`,
+            pct: cpuPct,
+            color: 'var(--seprator-primary)',
+          }
+        : null,
+      includeMem
+        ? {
+            label: 'Memory',
+            text: withLimits
+              ? `${(s.memoryMb / 1024).toFixed(1)} / ${memLimitLabel}`
+              : `${(s.memoryMb / 1024).toFixed(1)} GiB`,
+            pct: memPct,
+            color: 'var(--seprator-accent-cyan)',
+          }
+        : null,
+      includeDisk
+        ? {
+            label: 'Disk',
+            text: withLimits
+              ? `${(s.diskMb / 1024).toFixed(1)} / ${diskLimitLabel}`
+              : `${(s.diskMb / 1024).toFixed(1)} GiB`,
+            pct: diskPct,
+            color: '#9ca3af',
+          }
+        : null,
+    ].filter(Boolean) as Array<{ label: string; text: string; pct: number; color: string }>;
+
     // Progress Bars (Smooth / Segmented / Glow)
     return (
       <div className="space-y-2">
-        {[
-          { label: 'CPU', text: `${s.cpuPercent}% / ${cpuLimitLabel}`, pct: cpuPct, color: 'var(--seprator-primary)' },
-          {
-            label: 'Memory',
-            text: `${(s.memoryMb / 1024).toFixed(1)} / ${memLimitLabel}`,
-            pct: memPct,
-            color: 'var(--seprator-accent-cyan)',
-          },
-          {
-            label: 'Disk',
-            text: `${(s.diskMb / 1024).toFixed(1)} / ${diskLimitLabel}`,
-            pct: diskPct,
-            color: '#9ca3af',
-          },
-        ].map((m) => {
+        {barItems.map((m) => {
           const clamped = Math.min(100, Math.max(0, m.pct));
           if (config.barStyle === 'segmented') {
             const segments = 10;
@@ -369,6 +439,8 @@ export const ServerCard: React.FC<ServerCardProps> = ({
         icon: Play,
         disabled: s.status === 'running',
         cls: 'text-emerald-300 border-emerald-500/35 bg-emerald-500/15 hover:bg-emerald-500/25',
+        solidCls: 'text-white border-emerald-400 bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.45)] hover:bg-emerald-400',
+        neonCls: 'text-emerald-300 border-emerald-400/80 bg-transparent shadow-[0_0_10px_rgba(52,211,153,0.28)] hover:bg-emerald-500/15',
       },
       {
         id: 'restart' as const,
@@ -376,6 +448,8 @@ export const ServerCard: React.FC<ServerCardProps> = ({
         icon: RotateCw,
         disabled: false,
         cls: 'text-amber-300 border-amber-500/35 bg-amber-500/15 hover:bg-amber-500/25',
+        solidCls: 'text-zinc-950 border-amber-400 bg-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.4)] hover:bg-amber-300',
+        neonCls: 'text-amber-300 border-amber-400/80 bg-transparent shadow-[0_0_10px_rgba(251,191,36,0.25)] hover:bg-amber-500/15',
       },
       {
         id: 'stop' as const,
@@ -383,6 +457,8 @@ export const ServerCard: React.FC<ServerCardProps> = ({
         icon: Square,
         disabled: s.status === 'offline',
         cls: 'text-rose-300 border-rose-500/35 bg-rose-500/15 hover:bg-rose-500/25',
+        solidCls: 'text-white border-rose-400 bg-rose-500 shadow-[0_0_12px_rgba(244,63,94,0.45)] hover:bg-rose-400',
+        neonCls: 'text-rose-300 border-rose-400/80 bg-transparent shadow-[0_0_10px_rgba(244,63,94,0.28)] hover:bg-rose-500/15',
       },
       ...(config.showKill
         ? [
@@ -392,6 +468,8 @@ export const ServerCard: React.FC<ServerCardProps> = ({
               icon: Skull,
               disabled: s.status === 'offline',
               cls: 'text-red-200 border-red-500/60 bg-red-600/30 hover:bg-red-600/45',
+              solidCls: 'text-white border-red-500 bg-red-600 shadow-[0_0_12px_rgba(220,38,38,0.5)] hover:bg-red-500',
+              neonCls: 'text-red-300 border-red-500/80 bg-transparent shadow-[0_0_10px_rgba(239,68,68,0.3)] hover:bg-red-600/20',
             },
           ]
         : []),
@@ -443,6 +521,14 @@ export const ServerCard: React.FC<ServerCardProps> = ({
         {actions.map((act) => {
           const Icon = act.icon;
           const shape = config.powerStyle === 'soft-pills' ? 'rounded-full' : 'rounded-md';
+          const styleCls =
+            config.powerStyle === 'solid-glow'
+              ? act.solidCls
+              : config.powerStyle === 'outline-neon'
+                ? act.neonCls
+                : config.powerStyle === 'minimal-ghost'
+                  ? 'border-transparent bg-transparent text-seprator-muted hover:bg-white/10 hover:text-seprator-text'
+                  : act.cls;
           return (
             <button
               key={act.id}
@@ -450,13 +536,23 @@ export const ServerCard: React.FC<ServerCardProps> = ({
               title={act.label}
               disabled={act.disabled}
               onClick={() => triggerPower(act.id)}
-              className={`inline-flex items-center gap-1 border font-medium transition-colors disabled:opacity-35 ${shape} ${padCls} ${act.cls}`}
+              className={`inline-flex items-center gap-1 border font-medium transition-colors disabled:opacity-35 ${shape} ${padCls} ${styleCls}`}
             >
               <Icon className={iconSize} />
               {config.powerStyle === 'icon-label' && !vertical && <span>{act.label}</span>}
             </button>
           );
         })}
+        {config.powerStyle === 'split-manage' && !vertical && showManageBtn && (
+          <button
+            type="button"
+            onClick={openServer}
+            className="ml-1 inline-flex items-center gap-1 rounded-md bg-seprator-primary px-2.5 py-1 text-[10px] font-semibold text-white shadow-sm hover:bg-seprator-primary-hover"
+          >
+            <span>Manage</span>
+            <ArrowUpRight className="h-3 w-3" />
+          </button>
+        )}
       </div>
     );
   };
@@ -500,7 +596,9 @@ export const ServerCard: React.FC<ServerCardProps> = ({
             {s.players.online}/{s.players.max}
           </span>
         ) : (
-          <span>{s.status === 'running' ? 'Uptime 99.9%' : s.nest}</span>
+          <span>
+            {s.status === 'running' ? 'Online' : s.status === 'starting' ? 'Starting' : 'Offline'}
+          </span>
         ))}
       {showManageBtn && (
         <button
@@ -548,10 +646,13 @@ export const ServerCard: React.FC<ServerCardProps> = ({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               {renderTitle('text-sm')}
-              {config.showEggNode && (
+              {metaLine && (
                 <span className="rounded bg-seprator-surface px-1.5 py-0.5 font-mono text-[10px] text-seprator-muted">
-                  {s.egg} • {s.node}
+                  {metaLine}
                 </span>
+              )}
+              {showStatusBadge && (
+                <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${st.badge}`}>{st.label}</span>
               )}
             </div>
             {config.showAddress && (
@@ -570,16 +671,86 @@ export const ServerCard: React.FC<ServerCardProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-4 font-mono text-xs tabular-nums text-seprator-muted">
-          {config.showMetrics && (
-            <>
-              <span>CPU {s.cpuPercent}%</span>
-              <span>
-                RAM {(s.memoryMb / 1024).toFixed(1)}/{memLimitShort}
-              </span>
-              <span>Disk {s.diskLimitMb > 0 ? `${diskPct}%` : `${(s.diskMb / 1024).toFixed(1)}G/∞`}</span>
-            </>
-          )}
+        <div className="flex flex-wrap items-center gap-3 font-mono text-xs tabular-nums text-seprator-muted">
+          {config.showMetrics &&
+            (config.metricFormat === 'rings' ? (
+              <div className="flex items-center gap-2">
+                {config.showCpu !== false && (
+                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-seprator-border bg-seprator-surface/60 px-2 py-1 text-[11px] text-seprator-text">
+                    <span className="h-2 w-2 rounded-full bg-seprator-primary" />
+                    CPU {s.cpuPercent}%
+                  </span>
+                )}
+                {config.showMemory !== false && (
+                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-seprator-border bg-seprator-surface/60 px-2 py-1 text-[11px] text-seprator-cyan">
+                    <span className="h-2 w-2 rounded-full bg-seprator-cyan" />
+                    RAM {(s.memoryMb / 1024).toFixed(1)}G
+                  </span>
+                )}
+                {config.showDisk !== false && (
+                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-seprator-border bg-seprator-surface/60 px-2 py-1 text-[11px] text-seprator-muted">
+                    <span className="h-2 w-2 rounded-full bg-zinc-400" />
+                    Disk {s.diskLimitMb > 0 ? `${diskPct}%` : `${(s.diskMb / 1024).toFixed(1)}G`}
+                  </span>
+                )}
+              </div>
+            ) : config.metricFormat === 'pills' ? (
+              <div className="flex items-center gap-1.5">
+                {config.showCpu !== false && (
+                  <span className="rounded-full border border-seprator-border bg-seprator-surface/70 px-2.5 py-0.5 text-[11px] text-seprator-text">
+                    CPU {s.cpuPercent}%
+                  </span>
+                )}
+                {config.showMemory !== false && (
+                  <span className="rounded-full border border-seprator-border bg-seprator-surface/70 px-2.5 py-0.5 text-[11px] text-seprator-cyan">
+                    RAM {(s.memoryMb / 1024).toFixed(1)}G
+                  </span>
+                )}
+                {config.showDisk !== false && (
+                  <span className="rounded-full border border-seprator-border bg-seprator-surface/70 px-2.5 py-0.5 text-[11px] text-seprator-muted">
+                    Disk {s.diskLimitMb > 0 ? `${diskPct}%` : `${(s.diskMb / 1024).toFixed(1)}G`}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center gap-3">
+                {config.showCpu !== false && (
+                  <div className="w-20">
+                    <div className="flex justify-between text-[10px]">
+                      <span>CPU</span>
+                      <span className="text-seprator-text">{s.cpuPercent}%</span>
+                    </div>
+                    <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-seprator-surface">
+                      <div className="h-full bg-seprator-primary" style={{ width: `${Math.min(100, cpuPct)}%` }} />
+                    </div>
+                  </div>
+                )}
+                {config.showMemory !== false && (
+                  <div className="w-24">
+                    <div className="flex justify-between text-[10px]">
+                      <span>RAM</span>
+                      <span className="text-seprator-cyan">
+                        {(s.memoryMb / 1024).toFixed(1)}{config.showLimits !== false ? `/${memLimitShort}` : 'G'}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-seprator-surface">
+                      <div className="h-full bg-seprator-cyan" style={{ width: `${Math.min(100, memPct)}%` }} />
+                    </div>
+                  </div>
+                )}
+                {config.showDisk !== false && (
+                  <div className="w-20">
+                    <div className="flex justify-between text-[10px]">
+                      <span>Disk</span>
+                      <span>{s.diskLimitMb > 0 ? `${diskPct}%` : `${(s.diskMb / 1024).toFixed(1)}G`}</span>
+                    </div>
+                    <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-seprator-surface">
+                      <div className="h-full bg-zinc-400" style={{ width: `${Math.min(100, diskPct)}%` }} />
+                    </div>
+                  </div>
+                )}
+              </div>
+            ))}
           {renderPlayersFooter()}
           {renderPowerButtons()}
         </div>
