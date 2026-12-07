@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useParams } from 'react-router-dom';
 import {
   Archive,
+  ArrowUp,
   ChevronRight,
   Copy,
   Download,
@@ -10,6 +11,7 @@ import {
   FileCode2,
   FilePlus,
   Folder,
+  FolderInput,
   FolderOutput,
   FolderPlus,
   Home,
@@ -50,6 +52,24 @@ const BINARY_EXTENSIONS = new Set([
   'mca', 'dat', 'nbt', 'db', 'sqlite', 'sqlite3',
   'ogg', 'mp3', 'wav', 'mp4', 'webm', 'pdf', 'woff', 'woff2', 'ttf',
 ]);
+
+const DRAG_MIME = 'application/x-seprator-files';
+
+function normalizeDir(path: string): string {
+  const cleaned = path.replace(/\/+/g, '/').replace(/\/+$/, '');
+  return cleaned.startsWith('/') ? cleaned || '/' : `/${cleaned}`;
+}
+
+function parentDir(path: string): string {
+  const norm = normalizeDir(path);
+  if (norm === '/') return '/';
+  const idx = norm.lastIndexOf('/');
+  return idx <= 0 ? '/' : norm.slice(0, idx);
+}
+
+function stripLeadingSlash(path: string): string {
+  return path.replace(/^\/+/, '');
+}
 
 const ARCHIVE_EXTENSIONS = new Set(['zip', 'tar', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar']);
 
@@ -160,6 +180,18 @@ export const FilesPage: React.FC = () => {
   const [deleteTargets, setDeleteTargets] = useState<string[]>([]);
   const [deleting, setDeleting] = useState(false);
 
+  // Drag-and-drop move state
+  const [draggingNames, setDraggingNames] = useState<string[]>([]);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+
+  // Smart Move modal
+  const [moveTargets, setMoveTargets] = useState<string[]>([]);
+  const [moveBrowseDir, setMoveBrowseDir] = useState('/');
+  const [moveDestInput, setMoveDestInput] = useState('/');
+  const [moveFolders, setMoveFolders] = useState<PteroFileObject[]>([]);
+  const [loadingMoveFolders, setLoadingMoveFolders] = useState(false);
+  const [moving, setMoving] = useState(false);
+
   // Code editor modal
   const [editingFile, setEditingFile] = useState<string | null>(null);
   const [initialContent, setInitialContent] = useState('');
@@ -201,7 +233,9 @@ export const FilesPage: React.FC = () => {
     loadDirectory(directory);
   }, [directory, loadDirectory]);
 
-  const anyModalOpen = Boolean(editingFile || createMode || renameTarget || chmodTarget);
+  const anyModalOpen = Boolean(
+    editingFile || createMode || renameTarget || chmodTarget || moveTargets.length > 0
+  );
   useEffect(() => {
     if (!anyModalOpen) return;
     const prev = document.body.style.overflow;
@@ -426,6 +460,90 @@ export const FilesPage: React.FC = () => {
     }
   };
 
+  const moveItems = useCallback(
+    async (sourceDir: string, rawTargetDir: string, names: string[]) => {
+      if (names.length === 0) return;
+      const src = normalizeDir(sourceDir);
+      const dst = normalizeDir(rawTargetDir);
+      if (src === dst) return;
+
+      for (const name of names) {
+        const itemPath = normalizeDir(joinPath(src, name));
+        if (dst === itemPath || dst.startsWith(`${itemPath}/`)) {
+          setError(`Cannot move "${name}" into itself.`);
+          return;
+        }
+      }
+
+      setActionBusy(true);
+      setMoving(true);
+      setError(null);
+      try {
+        await Promise.all(
+          names.map((name) =>
+            renameFile(
+              id,
+              '/',
+              stripLeadingSlash(joinPath(src, name)),
+              stripLeadingSlash(joinPath(dst, name))
+            )
+          )
+        );
+        setMoveTargets([]);
+        await loadDirectory(directory);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to move item(s)');
+      } finally {
+        setActionBusy(false);
+        setMoving(false);
+      }
+    },
+    [directory, id, loadDirectory]
+  );
+
+  const loadMoveFolders = useCallback(
+    async (dir: string) => {
+      if (!id) return;
+      const norm = normalizeDir(dir);
+      setLoadingMoveFolders(true);
+      try {
+        const items = await listFiles(id, norm);
+        setMoveFolders(items.filter((i) => !i.is_file).sort((a, b) => a.name.localeCompare(b.name)));
+      } catch {
+        setMoveFolders([]);
+      } finally {
+        setLoadingMoveFolders(false);
+      }
+    },
+    [id]
+  );
+
+  const openMoveModal = (names: string[]) => {
+    if (names.length === 0) return;
+    setMoveTargets(names);
+    setMoveBrowseDir(directory);
+    setMoveDestInput(directory);
+    loadMoveFolders(directory);
+  };
+
+  const handleInternalDrop = (e: React.DragEvent, targetDir: string) => {
+    if (!e.dataTransfer.types.includes(DRAG_MIME)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setDropTarget(null);
+    setDraggingNames([]);
+    try {
+      const raw = e.dataTransfer.getData(DRAG_MIME);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as { root?: string; names?: string[] };
+      if (parsed.root && Array.isArray(parsed.names) && parsed.names.length > 0) {
+        moveItems(parsed.root, targetDir, parsed.names);
+      }
+    } catch {
+      // Ignore malformed drag payload
+    }
+  };
+
   const handleConfirmDelete = async () => {
     if (deleteTargets.length === 0) return;
     setDeleting(true);
@@ -465,13 +583,17 @@ export const FilesPage: React.FC = () => {
         <div
           className="space-y-4 pb-20 seprator-fade-up"
           onDragOver={(e) => {
-            e.preventDefault();
-            setDragOver(true);
+            if (e.dataTransfer.types.includes(DRAG_MIME)) return;
+            if (e.dataTransfer.types.includes('Files')) {
+              e.preventDefault();
+              setDragOver(true);
+            }
           }}
           onDragLeave={(e) => {
             if (e.currentTarget === e.target) setDragOver(false);
           }}
           onDrop={(e) => {
+            if (e.dataTransfer.types.includes(DRAG_MIME)) return;
             e.preventDefault();
             setDragOver(false);
             handleUploadFiles(e.dataTransfer.files);
@@ -484,20 +606,44 @@ export const FilesPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setDirectory('/')}
-                  className="seprator-btn inline-flex items-center gap-1 rounded-md border border-seprator-border bg-seprator-surface px-2 py-1 text-seprator-text hover:border-seprator-primary"
+                  onDragOver={(e) => {
+                    if (!e.dataTransfer.types.includes(DRAG_MIME) || directory === '/') return;
+                    e.preventDefault();
+                    setDropTarget('breadcrumb:/');
+                  }}
+                  onDragLeave={() => setDropTarget((p) => (p === 'breadcrumb:/' ? null : p))}
+                  onDrop={(e) => handleInternalDrop(e, '/')}
+                  className={`seprator-btn inline-flex items-center gap-1 rounded-md border px-2 py-1 text-seprator-text transition-colors ${
+                    dropTarget === 'breadcrumb:/'
+                      ? 'border-seprator-primary bg-seprator-primary/20 ring-2 ring-seprator-primary/30'
+                      : 'border-seprator-border bg-seprator-surface hover:border-seprator-primary'
+                  }`}
                 >
                   <Home className="h-3.5 w-3.5" />
                   <span>/home/container</span>
                 </button>
                 {segments.map((seg, idx) => {
                   const target = `/${segments.slice(0, idx + 1).join('/')}`;
+                  const dropKey = `breadcrumb:${target}`;
+                  const isCurrent = target === directory;
                   return (
                     <React.Fragment key={target}>
                       <ChevronRight className="h-3.5 w-3.5 text-seprator-subtle" />
                       <button
                         type="button"
                         onClick={() => setDirectory(target)}
-                        className="seprator-btn rounded-md px-2 py-1 font-mono text-seprator-muted hover:bg-seprator-surface hover:text-seprator-text"
+                        onDragOver={(e) => {
+                          if (!e.dataTransfer.types.includes(DRAG_MIME) || isCurrent) return;
+                          e.preventDefault();
+                          setDropTarget(dropKey);
+                        }}
+                        onDragLeave={() => setDropTarget((p) => (p === dropKey ? null : p))}
+                        onDrop={(e) => handleInternalDrop(e, target)}
+                        className={`seprator-btn rounded-md px-2 py-1 font-mono transition-colors ${
+                          dropTarget === dropKey
+                            ? 'bg-seprator-primary/25 text-seprator-text ring-2 ring-seprator-primary/40'
+                            : 'text-seprator-muted hover:bg-seprator-surface hover:text-seprator-text'
+                        }`}
                       >
                         {seg}
                       </button>
@@ -556,14 +702,14 @@ export const FilesPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-seprator-subtle" />
+            <div className="seprator-input flex items-center gap-2.5">
+              <Search className="h-4 w-4 shrink-0 text-seprator-subtle" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Filter files and folders..."
-                className="seprator-input w-full pl-8"
+                className="min-w-0 flex-1 bg-transparent text-inherit placeholder:text-seprator-subtle focus:outline-none"
               />
             </div>
           </div>
@@ -613,6 +759,25 @@ export const FilesPage: React.FC = () => {
                 </div>
 
                 <div className="divide-y divide-seprator-border">
+                  {directory !== '/' && draggingNames.length > 0 && (
+                    <div
+                      onDragOver={(e) => {
+                        if (!e.dataTransfer.types.includes(DRAG_MIME)) return;
+                        e.preventDefault();
+                        setDropTarget('parent-up');
+                      }}
+                      onDragLeave={() => setDropTarget((p) => (p === 'parent-up' ? null : p))}
+                      onDrop={(e) => handleInternalDrop(e, parentDir(directory))}
+                      className={`flex items-center gap-2.5 px-4 py-2.5 text-xs font-medium transition-colors ${
+                        dropTarget === 'parent-up'
+                          ? 'bg-seprator-primary/20 text-seprator-text ring-1 ring-inset ring-seprator-primary'
+                          : 'bg-seprator-surface/35 text-seprator-cyan'
+                      }`}
+                    >
+                      <ArrowUp className="h-4 w-4 shrink-0" />
+                      <span>Drop here to move up to {parentDir(directory)}</span>
+                    </div>
+                  )}
                   {filteredFiles.map((item) => {
                     const binary = isBinaryFile(item);
                     const archive = item.is_file && isArchiveFile(item.name);
@@ -623,11 +788,38 @@ export const FilesPage: React.FC = () => {
                         : binary
                           ? 'Binary • Read-only'
                           : 'Editable';
+                    const folderDropKey = `folder:${item.name}`;
+                    const canDropHere = !item.is_file && !draggingNames.includes(item.name);
 
                     return (
                       <div
                         key={item.name}
-                        className="group flex items-center gap-3 px-4 py-2.5 text-xs transition-colors hover:bg-seprator-surface/50"
+                        draggable
+                        onDragStart={(e) => {
+                          const names = selected.has(item.name) ? Array.from(selected) : [item.name];
+                          setDraggingNames(names);
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData(DRAG_MIME, JSON.stringify({ root: directory, names }));
+                        }}
+                        onDragEnd={() => {
+                          setDraggingNames([]);
+                          setDropTarget(null);
+                        }}
+                        onDragOver={(e) => {
+                          if (!canDropHere || !e.dataTransfer.types.includes(DRAG_MIME)) return;
+                          e.preventDefault();
+                          setDropTarget(folderDropKey);
+                        }}
+                        onDragLeave={() => setDropTarget((p) => (p === folderDropKey ? null : p))}
+                        onDrop={(e) => {
+                          if (!canDropHere) return;
+                          handleInternalDrop(e, joinPath(directory, item.name));
+                        }}
+                        className={`group flex items-center gap-3 px-4 py-2.5 text-xs transition-colors ${
+                          dropTarget === folderDropKey
+                            ? 'bg-seprator-primary/20 ring-1 ring-inset ring-seprator-primary'
+                            : 'hover:bg-seprator-surface/50'
+                        }`}
                       >
                         <input
                           type="checkbox"
@@ -704,6 +896,14 @@ export const FilesPage: React.FC = () => {
                             className="rounded p-1 text-seprator-muted hover:bg-seprator-surface hover:text-seprator-cyan"
                           >
                             <Archive className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openMoveModal([item.name])}
+                            title="Move"
+                            className="rounded p-1 text-seprator-muted hover:bg-seprator-surface hover:text-seprator-cyan"
+                          >
+                            <FolderInput className="h-3.5 w-3.5" />
                           </button>
                           <button
                             type="button"
@@ -798,6 +998,17 @@ export const FilesPage: React.FC = () => {
                         <span>Extract</span>
                       </button>
                     )}
+
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => openMoveModal(selectedItems.map((i) => i.name))}
+                      title="Move selected item(s) to another folder"
+                      className="seprator-btn inline-flex items-center gap-1.5 rounded-lg border border-seprator-border bg-seprator-surface px-2.5 py-1.5 text-xs font-medium text-seprator-text hover:border-seprator-primary disabled:opacity-50"
+                    >
+                      <FolderInput className="h-3.5 w-3.5 text-seprator-cyan" />
+                      <span>Move</span>
+                    </button>
 
                     <button
                       type="button"
@@ -1166,6 +1377,136 @@ export const FilesPage: React.FC = () => {
                       className="seprator-btn rounded-lg bg-seprator-primary px-4 py-2 text-xs font-semibold text-white hover:bg-seprator-primary-hover disabled:opacity-50"
                     >
                       Update Mode
+                    </button>
+                  </div>
+                </form>
+              </div>,
+              document.body
+            )}
+
+          {/* Smart Move Modal (Portal) */}
+          {moveTargets.length > 0 &&
+            createPortal(
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    moveItems(directory, moveDestInput, moveTargets);
+                  }}
+                  className="seprator-glass flex max-h-[85vh] w-[calc(100%-2rem)] max-w-lg flex-col overflow-hidden"
+                >
+                  <div className="flex items-center justify-between border-b border-seprator-border px-5 py-3.5">
+                    <div className="flex items-center gap-2">
+                      <FolderInput className="h-4 w-4 text-seprator-cyan" />
+                      <h2 className="font-display text-sm font-bold text-seprator-text">
+                        Move {moveTargets.length} {moveTargets.length === 1 ? 'Item' : 'Items'}
+                      </h2>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setMoveTargets([])}
+                      className="text-seprator-muted hover:text-seprator-text"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <div className="space-y-3 p-5 overflow-y-auto seprator-terminal-scroll">
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-seprator-muted">Destination Folder</label>
+                      <input
+                        type="text"
+                        required
+                        value={moveDestInput}
+                        onChange={(e) => setMoveDestInput(e.target.value)}
+                        placeholder="/plugins/backup"
+                        className="seprator-input w-full font-mono"
+                      />
+                    </div>
+
+                    <div className="rounded-lg border border-seprator-border bg-seprator-surface/40 overflow-hidden">
+                      <div className="flex items-center justify-between border-b border-seprator-border px-3 py-2 text-[11px] text-seprator-muted">
+                        <span className="truncate font-mono">{moveBrowseDir}</span>
+                        {moveBrowseDir !== '/' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const up = parentDir(moveBrowseDir);
+                              setMoveBrowseDir(up);
+                              setMoveDestInput(up);
+                              loadMoveFolders(up);
+                            }}
+                            className="inline-flex items-center gap-1 text-seprator-cyan hover:underline"
+                          >
+                            <ArrowUp className="h-3 w-3" /> Up
+                          </button>
+                        )}
+                      </div>
+                      {loadingMoveFolders ? (
+                        <div className="space-y-2 p-3 animate-pulse">
+                          <div className="h-4 w-1/2 rounded bg-seprator-surface" />
+                          <div className="h-4 w-2/3 rounded bg-seprator-surface" />
+                        </div>
+                      ) : moveFolders.length === 0 ? (
+                        <div className="p-3 text-[11px] text-seprator-subtle">No subfolders here.</div>
+                      ) : (
+                        <div className="max-h-40 divide-y divide-seprator-border overflow-y-auto seprator-terminal-scroll">
+                          {moveFolders.map((f) => {
+                            const nextPath = joinPath(moveBrowseDir, f.name);
+                            const blocked = moveTargets.some(
+                              (t) => normalizeDir(joinPath(directory, t)) === normalizeDir(nextPath)
+                            );
+                            return (
+                              <button
+                                key={f.name}
+                                type="button"
+                                disabled={blocked}
+                                onClick={() => {
+                                  setMoveBrowseDir(nextPath);
+                                  setMoveDestInput(nextPath);
+                                  loadMoveFolders(nextPath);
+                                }}
+                                className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-seprator-text hover:bg-seprator-surface disabled:opacity-40"
+                              >
+                                <Folder className="h-3.5 w-3.5 text-seprator-cyan" />
+                                <span className="truncate font-mono">{f.name}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="space-y-1 rounded-lg border border-seprator-border bg-seprator-surface/30 p-3 text-[11px]">
+                      <div className="font-semibold text-seprator-muted">Preview</div>
+                      {moveTargets.slice(0, 4).map((name) => (
+                        <div key={name} className="truncate font-mono text-seprator-subtle">
+                          {joinPath(directory, name)} →{' '}
+                          <span className="text-seprator-cyan">
+                            {joinPath(normalizeDir(moveDestInput), name)}
+                          </span>
+                        </div>
+                      ))}
+                      {moveTargets.length > 4 && (
+                        <div className="text-seprator-subtle">+{moveTargets.length - 4} more</div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-2 border-t border-seprator-border px-5 py-3">
+                    <button
+                      type="button"
+                      onClick={() => setMoveTargets([])}
+                      className="seprator-btn rounded-lg border border-seprator-border bg-seprator-surface px-3 py-2 text-xs text-seprator-muted"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={moving || normalizeDir(moveDestInput) === normalizeDir(directory)}
+                      className="seprator-btn rounded-lg bg-seprator-primary px-4 py-2 text-xs font-semibold text-white hover:bg-seprator-primary-hover disabled:opacity-50"
+                    >
+                      {moving ? 'Moving...' : 'Move Here'}
                     </button>
                   </div>
                 </form>
