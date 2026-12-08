@@ -18,7 +18,7 @@ import {
   Clock,
   Puzzle,
 } from 'lucide-react';
-import { PteroServer, getServer } from '../api/pterodactyl';
+import { PteroServer, getServer, getSessionCache, setSessionCache } from '../api/pterodactyl';
 import { useSepratorTheme } from '../context/ThemeContext';
 import { BrandLogo } from './BrandLogo';
 import { NotificationCenterButton } from './NotificationCenterButton';
@@ -29,27 +29,48 @@ interface ServerShellProps {
   children: (ctx: { server: PteroServer | null; loading: boolean; error: string | null; reload: () => void }) => React.ReactNode;
 }
 
+const serverCache = new Map<string, PteroServer>();
+
+function readCachedServer(id: string): PteroServer | null {
+  if (!id) return null;
+  return serverCache.get(id) ?? getSessionCache<PteroServer>(`seprator:cache:server:${id}`);
+}
+
 export const ServerShell: React.FC<ServerShellProps> = ({ sectionTitle, children }) => {
   const { id = '' } = useParams<{ id: string }>();
   const { tokens, siteName, logoUrl } = useSepratorTheme();
   const { addons } = useAddons();
-  const serverAddons = useServerAddons(id);
-  const [server, setServer] = useState<PteroServer | null>(null);
-  const [loading, setLoading] = useState(true);
+  useServerAddons(id);
+  const [server, setServer] = useState<PteroServer | null>(() => readCachedServer(id));
+  const [loading, setLoading] = useState<boolean>(() => !readCachedServer(id));
   const [error, setError] = useState<string | null>(null);
 
-  const load = () => {
+  const load = (showSpinner = false) => {
     if (!id) return;
-    setLoading(true);
+    const cached = readCachedServer(id);
+    if (cached) {
+      setServer(cached);
+      setLoading(false);
+    } else if (showSpinner) {
+      setLoading(true);
+    }
     setError(null);
     getServer(id)
-      .then((s) => setServer(s))
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Failed to load server'))
+      .then((s) => {
+        serverCache.set(id, s);
+        setSessionCache(`seprator:cache:server:${id}`, s);
+        setServer(s);
+      })
+      .catch((err: unknown) => {
+        if (!readCachedServer(id)) {
+          setError(err instanceof Error ? err.message : 'Failed to load server');
+        }
+      })
       .finally(() => setLoading(false));
   };
 
   useEffect(() => {
-    load();
+    load(!readCachedServer(id));
   }, [id]);
 
   const displayBrand = (siteName.trim() || 'SEPRATOR').toUpperCase();
@@ -73,9 +94,10 @@ export const ServerShell: React.FC<ServerShellProps> = ({ sectionTitle, children
     { to: `/server/${id}/startup`, label: 'Startup', icon: PlayCircle, group: 'CONFIGURATION' },
     { to: `/server/${id}/settings`, label: 'Settings', icon: Settings, group: 'SYSTEM' },
   ];
-  const databaseAddonEnabled = addons.some((addon) => addon.id === 'database-manager' && addon.enabled)
-    && serverAddons.enabled('database-manager');
-  const visibleNavItems = databaseAddonEnabled ? navItems : navItems.filter((item) => !item.to.endsWith('/databases'));
+  const hasServerAddons = addons.some(
+    (addon) => addon.enabled && ((addon.game_targets?.length ?? 0) > 0 || (addon.egg_targets?.length ?? 0) > 0)
+  );
+  const visibleNavItems = hasServerAddons ? navItems : navItems.filter((item) => !item.to.endsWith('/addons'));
 
   const navPreset = tokens.navPreset ?? 'grouped-dropdown';
   const isTopbar = tokens.serverPageLayout === 'topbar' || navPreset === 'top-nav';

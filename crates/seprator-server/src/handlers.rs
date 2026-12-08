@@ -1276,6 +1276,15 @@ fn css_response(css: String) -> Response {
 #[derive(Deserialize)]
 pub struct OverviewQuery {
     resources: Option<bool>,
+    #[serde(rename = "type")]
+    list_type: Option<AdminServerList>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum AdminServerList {
+    Admin,
+    AdminAll,
 }
 
 /// `GET /api/seprator/client/overview` — fetches `/api/client` and all server `/resources` concurrently.
@@ -1286,7 +1295,16 @@ pub async fn client_overview(
 ) -> Result<Response, (StatusCode, Json<ApiError>)> {
     let origin = state.config.panel_origin.trim_end_matches('/').to_string();
     let forwarded = extract_forwarded_headers(&headers);
-    let mut servers = fetch_server_page(&state, &origin, &forwarded, 1).await?;
+    if query.list_type.is_some() && !panel_is_admin(&state, &headers).await? {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(ApiError {
+                code: "admin_required".into(),
+                message: "This server view requires a panel administrator.".into(),
+            }),
+        ));
+    }
+    let mut servers = fetch_server_page(&state, &origin, &forwarded, 1, query.list_type).await?;
     let pages = servers
         .pointer("/meta/pagination/total_pages")
         .and_then(Value::as_u64)
@@ -1298,7 +1316,7 @@ pub async fn client_overview(
         let current = if page == 1 {
             &mut servers
         } else {
-            response = fetch_server_page(&state, &origin, &forwarded, page).await?;
+            response = fetch_server_page(&state, &origin, &forwarded, page, query.list_type).await?;
             &mut response
         };
         let items = current
@@ -1373,18 +1391,24 @@ async fn fetch_server_page(
     origin: &str,
     forwarded: &ForwardedHeaders,
     page: u64,
+    list_type: Option<AdminServerList>,
 ) -> Result<Value, (StatusCode, Json<ApiError>)> {
-    let resp = apply_forwarded_headers(
-        state
+    let mut request = state
             .http_client
             .get(format!("{origin}/api/client"))
             .query(&[
                 ("include", "egg"),
                 ("per_page", "100"),
                 ("page", &page.to_string()),
-            ]),
-        forwarded,
-    )
+            ]);
+    if let Some(scope) = list_type {
+        let panel_type = match scope {
+            AdminServerList::Admin => "admin",
+            AdminServerList::AdminAll => "admin-all",
+        };
+        request = request.query(&[("type", panel_type)]);
+    }
+    let resp = apply_forwarded_headers(request, forwarded)
     .send()
     .await
     .map_err(|err| {

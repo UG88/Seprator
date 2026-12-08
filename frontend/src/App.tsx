@@ -129,15 +129,15 @@ const AppShell: React.FC<{
       onToggleCollapse={onToggleCollapse}
       onOpenPalette={onOpenPalette}
     >
-      <Routes>
-        <Route path="/" element={<DashboardPage />} />
+      {isAdmin => <Routes>
+        <Route path="/" element={<DashboardPage isAdmin={isAdmin} />} />
         <Route path="/workspace" element={<WorkspacePage />} />
         <Route path="/theme" element={<ThemeEditorPage />} />
         <Route path="/theme-editor" element={<Navigate to="/theme" replace />} />
         <Route path="/addons" element={<AddonsPage />} />
         <Route path="/account/*" element={<AccountPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+      </Routes>}
     </NavigationShell>
   );
 };

@@ -302,17 +302,21 @@ export interface ClientOverviewResponse {
   resources: Record<string, { attributes?: PteroResources } & Partial<PteroResources>>;
 }
 
-export async function getClientOverview(withResources = true, signal?: AbortSignal): Promise<{
+export type ServerListScope = 'personal' | 'admin' | 'admin-all';
+
+export async function getClientOverview(withResources = true, signal?: AbortSignal, scope: ServerListScope = 'personal'): Promise<{
   entries: Array<Record<string, unknown>>;
   resourcesById: Record<string, PteroResources>;
 } | null> {
   try {
-    const res = await fetch(`/api/seprator/client/overview?resources=${withResources}`, {
+    const params = new URLSearchParams({ resources: String(withResources) });
+    if (scope !== 'personal') params.set('type', scope);
+    const res = await fetch(`/api/seprator/client/overview?${params}`, {
       credentials: 'include', cache: 'no-store', signal,
       headers: { Accept: 'application/json' },
     });
     if (!res.ok) {
-      if (res.status === 404 || res.status >= 500) return directClientOverview(withResources, signal).catch(() => null);
+      if (res.status === 404 || res.status >= 500) return directClientOverview(withResources, signal, scope).catch(() => null);
       return null;
     }
     const json = (await res.json()) as ClientOverviewResponse | null;
@@ -333,16 +337,18 @@ export async function getClientOverview(withResources = true, signal?: AbortSign
     return { entries, resourcesById };
   } catch {
     if (signal?.aborted) return null;
-    return directClientOverview(withResources, signal).catch(() => null);
+    return directClientOverview(withResources, signal, scope).catch(() => null);
   }
 }
 
-async function directClientOverview(withResources: boolean, signal?: AbortSignal) {
+async function directClientOverview(withResources: boolean, signal: AbortSignal | undefined, scope: ServerListScope) {
   const servers = new Map<string, Record<string, unknown>>();
   let pages = 1;
   for (let page = 1; page <= pages; page++) {
+    const params = new URLSearchParams({ include: 'egg', per_page: '100', page: String(page) });
+    if (scope !== 'personal') params.set('type', scope);
     const result = await pteroFetch<{ data: Record<string, unknown>[]; meta?: { pagination?: { total_pages: number } } }>(
-      `/api/client?include=egg&per_page=100&page=${page}`, { cache: 'no-store', signal },
+      `/api/client?${params}`, { cache: 'no-store', signal },
     );
     if (!Array.isArray(result.data)) return null;
     if (page === 1) pages = result.meta?.pagination?.total_pages ?? 1;

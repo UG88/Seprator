@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Check, Pencil, Plus, RotateCcw, Save, Search, Trash2 } from 'lucide-react';
 import { ServerItem, ServerStatus } from '../types/seprator';
 import { mapPanelServer, getClientOverview, sendPowerSignal } from '../api/pterodactyl';
@@ -40,7 +41,10 @@ const GRID_GAP_CLASSES: Record<GridGapOption, string> = {
   relaxed: 'gap-6',
 };
 
-export const DashboardPage: React.FC = () => {
+export const DashboardPage: React.FC<{ isAdmin: boolean }> = ({ isAdmin }) => {
+  const [params, setParams] = useSearchParams();
+  const requestedScope = params.get('scope');
+  const scope = isAdmin && (requestedScope === 'admin' || requestedScope === 'admin-all') ? requestedScope : 'personal';
   const { notify } = useNotifications();
   const knownStatuses = useRef(new Map<string, ServerStatus>());
   const [servers, setServers] = useState<ServerItem[]>([]);
@@ -50,6 +54,11 @@ export const DashboardPage: React.FC = () => {
 
   useEffect(() => {
     let mounted = true;
+    setLoading(true);
+    setServers([]);
+    setFetchError('');
+    setPowerMessage('');
+    knownStatuses.current.clear();
     let activeRequest: AbortController | null = null;
     let history = new Map<string, Array<{ cpu: number; memory: number }>>();
 
@@ -59,7 +68,7 @@ export const DashboardPage: React.FC = () => {
       activeRequest = request;
       const timeout = window.setTimeout(() => request.abort(), 60000);
       try {
-        const overview = await getClientOverview(true, request.signal);
+        const overview = await getClientOverview(true, request.signal, scope);
         if (!mounted) return;
         if (!overview) {
           setFetchError('Could not load the panel server list. Retrying automatically.');
@@ -104,7 +113,7 @@ export const DashboardPage: React.FC = () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [notify]);
+  }, [notify, scope]);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<ServerStatus | 'all'>('all');
   const [sortBy, setSortBy] = useState<SortField>('name');
@@ -186,6 +195,19 @@ export const DashboardPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {isAdmin && <label className="flex w-full items-center gap-2 text-xs text-seprator-muted sm:w-auto">
+            Server view
+            <select className="seprator-input min-w-0 flex-1" value={scope} onChange={event => {
+              const next = new URLSearchParams(params);
+              if (event.target.value === 'personal') next.delete('scope');
+              else next.set('scope', event.target.value);
+              setParams(next);
+            }}>
+              <option value="personal">My servers</option>
+              <option value="admin">Other servers</option>
+              <option value="admin-all">All servers</option>
+            </select>
+          </label>}
           <div className="seprator-input flex w-full items-center gap-2 sm:w-56">
             <Search className="h-3.5 w-3.5 shrink-0 text-seprator-subtle" />
             <input
@@ -758,7 +780,7 @@ export const DashboardPage: React.FC = () => {
       ) : filtered.length === 0 ? (
         <div className="seprator-glass py-12 text-center text-sm text-seprator-muted">
           {servers.length === 0
-            ? 'No servers assigned to your account.'
+            ? ({ personal: 'No servers assigned to your account.', admin: 'No other servers on this panel.', 'admin-all': 'No servers on this panel.' })[scope]
             : 'No servers match your current filter.'}
         </div>
       ) : (

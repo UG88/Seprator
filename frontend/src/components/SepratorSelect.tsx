@@ -108,10 +108,11 @@ export const SepratorSelect: React.FC<SepratorSelectProps> = ({
         <div
           role="listbox"
           aria-label={ariaLabel}
-          className={`seprator-glass seprator-scroll-contain absolute z-50 mt-1.5 max-h-64 min-w-[12rem] w-full overflow-y-auto p-1 shadow-2xl ${
+          onWheel={(e) => e.stopPropagation()}
+          className={`seprator-glass seprator-scroll-contain overscroll-contain absolute z-50 mt-1.5 max-h-64 min-w-[12rem] w-full overflow-y-auto p-1 shadow-2xl ${
             align === 'right' ? 'right-0' : 'left-0'
           }`}
-          style={{ backgroundColor: 'var(--seprator-card-solid)' }}
+          style={{ backgroundColor: 'var(--seprator-card-solid)', overscrollBehavior: 'contain' }}
         >
           {options.map((opt, idx) => {
             const isSelected = opt.value === value;

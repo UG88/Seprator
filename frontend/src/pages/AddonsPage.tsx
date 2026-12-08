@@ -1,12 +1,13 @@
 import { NativeAddonOptions } from '../components/NativeAddonOptions';
-import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Search, Settings2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Check, Search, Settings2, ShieldAlert, X } from 'lucide-react';
 import { ADDON_CATEGORIES } from '../data/addons';
-import { AddonCategory, AddonEntry } from '../types/seprator';
+import { AddonCategory, AddonEntry, ServerItem } from '../types/seprator';
 import { RECOMMENDED_STACKS, useAddons } from '../context/AddonsContext';
-import { ServerItem } from '../types/seprator';
 import { getClientOverview, mapPanelServer } from '../api/pterodactyl';
 import { detectGameFamily } from '../data/gameFamily';
+import { SepratorSelect } from '../components/SepratorSelect';
 
 export const AddonsPage: React.FC = () => {
   const { addons, toggleAddon, saveAddonConfig, error, clearError, applyStack } = useAddons();
@@ -23,27 +24,64 @@ export const AddonsPage: React.FC = () => {
   const [serverId, setServerId] = useState('');
   const [serverAddons, setServerAddons] = useState<AddonEntry[]>([]);
   const [pageError, setPageError] = useState('');
+  const [adminStatus, setAdminStatus] = useState<'checking' | 'allowed' | 'denied'>(() =>
+    typeof window !== 'undefined' && window.__SEPRATOR_ASSET_BASE__ ? 'checking' : 'allowed'
+  );
+  const addonsRef = useRef(addons);
+  addonsRef.current = addons;
   const selectedServer = servers.find((server) => server.id === serverId);
   const selectedFamily = selectedServer ? detectGameFamily(selectedServer.nest, selectedServer.egg) : null;
   const activeAddons = serverId ? serverAddons : addons;
 
   useEffect(() => {
+    if (typeof window === 'undefined' || !window.__SEPRATOR_ASSET_BASE__) return;
     let active = true;
-    setServerAddons([]);
+    fetch('/api/client/account', {
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!active) return;
+        const isAdmin = Boolean(json?.attributes?.admin);
+        setAdminStatus(isAdmin ? 'allowed' : 'denied');
+      })
+      .catch(() => {
+        if (active) setAdminStatus('denied');
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!editingId) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [editingId]);
+
+  useEffect(() => {
+    let active = true;
     setPageError('');
-    if (!serverId) return;
+    if (!serverId) {
+      setServerAddons([]);
+      return;
+    }
     fetch(`/api/seprator/servers/${encodeURIComponent(serverId)}/addons`, { credentials: 'include', headers: { Accept: 'application/json' } })
       .then(async (response) => { if (!response.ok) throw new Error(`Could not load server addon settings (HTTP ${response.status})`); return response.json(); })
       .then((items: Array<Record<string, unknown>>) => {
         if (!active) return;
-        const baseById = new Map(addons.map((addon) => [addon.id, addon]));
+        const baseById = new Map(addonsRef.current.map((addon) => [addon.id, addon]));
         setServerAddons(items.map((item) => {
           const base = baseById.get(String(item.id));
           return { ...base, id: String(item.id), name: String(item.name ?? base?.name ?? item.id), category: (base?.category ?? 'Management') as AddonCategory, description: String(item.description ?? base?.description ?? ''), enabled: Boolean(item.enabled), config: (item.config && typeof item.config === 'object' ? item.config : {}) as Record<string, unknown>, game_targets: Array.isArray(item.game_targets) ? item.game_targets as string[] : base?.game_targets ?? [], egg_targets: Array.isArray(item.egg_targets) ? item.egg_targets as string[] : base?.egg_targets ?? [], v1Compat: base?.v1Compat ?? true, v2Compat: base?.v2Compat ?? true };
         }));
       }).catch((cause: unknown) => { if (active) setPageError(cause instanceof Error ? cause.message : 'Could not load server addon settings.'); });
     return () => { active = false; };
-  }, [serverId, addons]);
+  }, [serverId]);
 
   useEffect(() => {
     let active = true;
@@ -150,6 +188,33 @@ export const AddonsPage: React.FC = () => {
     }
   };
 
+  if (adminStatus === 'checking') {
+    return (
+      <div className="space-y-4 animate-pulse">
+        <div className="seprator-glass h-20 p-5" />
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {Array.from({ length: 6 }, (_, i) => (
+            <div key={i} className="seprator-glass h-36 p-4" />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (adminStatus === 'denied') {
+    return (
+      <div className="seprator-glass mx-auto max-w-lg space-y-3 p-8 text-center">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-amber-500/15 text-amber-300">
+          <ShieldAlert className="h-6 w-6" />
+        </div>
+        <h1 className="font-display text-lg font-bold text-seprator-text">Admin Access Required</h1>
+        <p className="text-xs text-seprator-muted">
+          Only panel administrators can manage and customize Modules &amp; Addons settings.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
@@ -180,7 +245,19 @@ export const AddonsPage: React.FC = () => {
 
       <section className="seprator-glass flex flex-wrap items-center gap-3 p-3">
         <div className="min-w-48 flex-1"><h2 className="text-sm font-semibold text-seprator-text">Game compatibility</h2><p className="text-xs text-seprator-muted">Select a server to filter out game addons for other eggs and nests.</p></div>
-        <select aria-label="Filter addons by server egg" value={serverId} onChange={(e) => setServerId(e.target.value)} className="seprator-input min-w-56"><option value="">All servers and generic addons</option>{servers.map((server) => <option key={server.id} value={server.id}>{server.name} · {server.nest} / {server.egg}</option>)}</select>
+        <SepratorSelect
+          ariaLabel="Filter addons by server egg"
+          value={serverId}
+          onChange={setServerId}
+          className="min-w-56"
+          options={[
+            { value: '', label: 'All servers and generic addons' },
+            ...servers.map((server) => ({
+              value: server.id,
+              label: `${server.name} · ${server.nest} / ${server.egg}`,
+            })),
+          ]}
+        />
         {serverId && <span className="rounded-full border border-seprator-border px-2.5 py-1 text-[10px] text-seprator-muted">{selectedFamily ? `${selectedFamily} egg` : 'Egg identity unknown'}</span>}
       </section>
 
@@ -265,24 +342,28 @@ export const AddonsPage: React.FC = () => {
         ))}
       </div>
 
-      {editingId && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setEditingId(null); }}>
-        <section role="dialog" aria-modal="true" aria-labelledby="addon-options-title" className="seprator-glass max-h-[90vh] w-full max-w-2xl space-y-4 overflow-y-auto p-5">
-          <header className="flex items-start justify-between gap-3"><div><h2 id="addon-options-title" className="text-lg font-semibold text-seprator-text">{addons.find((a) => a.id === editingId)?.name} options</h2><p className="mt-1 text-xs text-seprator-muted">{serverId ? 'Settings apply to this server.' : 'Settings apply across eligible servers.'}</p></div><button type="button" onClick={() => setEditingId(null)} aria-label="Close options"><X className="h-5 w-5 text-seprator-muted" /></button></header>
-          {!serverId && <fieldset className="space-y-2">
-            <legend className="text-sm font-medium text-seprator-text">Server compatibility</legend>
-            <p className="text-xs text-seprator-muted">Enter comma-separated panel IDs or UUIDs. Leave a field empty to allow any ID. A server must match each configured list.</p>
-            <div className="grid gap-2 sm:grid-cols-2">
-              <label className="text-xs">Allowed egg IDs<input className="seprator-input mt-1 w-full" value={eggIds} onChange={(e) => { setEggIds(e.target.value); setSavedNotice(false); }} /></label>
-              <label className="text-xs">Allowed nest IDs<input className="seprator-input mt-1 w-full" value={nestIds} onChange={(e) => { setNestIds(e.target.value); setSavedNotice(false); }} /></label>
-            </div>
-          </fieldset>}
-          {!serverId && <NativeAddonOptions key={editingId} addon={editingId} draft={configText} change={text => { setConfigText(text); setSavedNotice(false); }} />}
-          <details open={serverId !== '' || !['subdomain-manager', 'minecraft-mod-installer', 'minecraft-plugin-installer', 'console-log-upload', 'server-splitter'].includes(editingId)}><summary className="mb-2 cursor-pointer text-xs text-seprator-muted">Configuration JSON</summary>
-          <textarea aria-label="Addon configuration JSON" value={configText} onChange={(e) => { setConfigText(e.target.value); setSavedNotice(false); }} spellCheck={false} className="seprator-input min-h-64 w-full resize-y font-mono text-xs" /></details>
-          {(configError || pageError || error) && <p role="alert" className="text-xs text-rose-300">{configError || pageError || error}</p>}
-          <div className="flex justify-end gap-2"><button type="button" onClick={() => setEditingId(null)} className="rounded-lg border border-seprator-border px-3 py-2 text-xs text-seprator-muted">Close</button><button type="button" disabled={savingConfig} onClick={saveOptions} className="inline-flex items-center gap-1.5 rounded-lg bg-seprator-primary px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{savedNotice && <Check className="h-3.5 w-3.5" />}{savingConfig ? 'Saving…' : savedNotice ? 'Saved' : 'Save options'}</button></div>
-        </section>
-      </div>}
+      {editingId &&
+        createPortal(
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setEditingId(null); }}>
+            <section role="dialog" aria-modal="true" aria-labelledby="addon-options-title" className="seprator-glass seprator-scroll-contain max-h-[90vh] w-[calc(100%-2rem)] max-w-2xl space-y-4 overflow-y-auto p-5">
+              <header className="flex items-start justify-between gap-3"><div><h2 id="addon-options-title" className="text-lg font-semibold text-seprator-text">{activeAddons.find((a) => a.id === editingId)?.name ?? addons.find((a) => a.id === editingId)?.name} options</h2><p className="mt-1 text-xs text-seprator-muted">{serverId ? 'Settings apply to this server.' : 'Settings apply across eligible servers.'}</p></div><button type="button" onClick={() => setEditingId(null)} aria-label="Close options"><X className="h-5 w-5 text-seprator-muted" /></button></header>
+              {!serverId && <fieldset className="space-y-2">
+                <legend className="text-sm font-medium text-seprator-text">Server compatibility</legend>
+                <p className="text-xs text-seprator-muted">Enter comma-separated panel IDs or UUIDs. Leave a field empty to allow any ID. A server must match each configured list.</p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <label className="text-xs">Allowed egg IDs<input className="seprator-input mt-1 w-full" value={eggIds} onChange={(e) => { setEggIds(e.target.value); setSavedNotice(false); }} /></label>
+                  <label className="text-xs">Allowed nest IDs<input className="seprator-input mt-1 w-full" value={nestIds} onChange={(e) => { setNestIds(e.target.value); setSavedNotice(false); }} /></label>
+                </div>
+              </fieldset>}
+              {!serverId && <NativeAddonOptions key={editingId} addon={editingId} draft={configText} change={text => { setConfigText(text); setSavedNotice(false); }} />}
+              <details open={serverId !== '' || !['subdomain-manager', 'minecraft-mod-installer', 'minecraft-plugin-installer', 'console-log-upload', 'server-splitter'].includes(editingId)}><summary className="mb-2 cursor-pointer text-xs text-seprator-muted">Configuration JSON</summary>
+              <textarea aria-label="Addon configuration JSON" value={configText} onChange={(e) => { setConfigText(e.target.value); setSavedNotice(false); }} spellCheck={false} className="seprator-input min-h-64 w-full resize-y font-mono text-xs" /></details>
+              {(configError || pageError || error) && <p role="alert" className="text-xs text-rose-300">{configError || pageError || error}</p>}
+              <div className="flex justify-end gap-2"><button type="button" onClick={() => setEditingId(null)} className="rounded-lg border border-seprator-border px-3 py-2 text-xs text-seprator-muted">Close</button><button type="button" disabled={savingConfig} onClick={saveOptions} className="inline-flex items-center gap-1.5 rounded-lg bg-seprator-primary px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{savedNotice && <Check className="h-3.5 w-3.5" />}{savingConfig ? 'Saving…' : savedNotice ? 'Saved' : 'Save options'}</button></div>
+            </section>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

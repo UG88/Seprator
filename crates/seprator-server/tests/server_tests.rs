@@ -871,6 +871,14 @@ async fn client_overview_fetches_servers_and_resources_concurrently() {
 
     let mock_panel = axum::Router::new()
         .route(
+            "/api/client/account",
+            get(|headers: axum::http::HeaderMap| async move {
+                let admin = headers.get(header::COOKIE).and_then(|v| v.to_str().ok())
+                    == Some("pterodactyl_session=valid-admin");
+                Json(serde_json::json!({"attributes": {"admin": admin}}))
+            }),
+        )
+        .route(
             "/api/client",
             get(|headers: axum::http::HeaderMap, axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String,String>>| async move {
                 let cookie = headers
@@ -882,6 +890,20 @@ async fn client_overview_fetches_servers_and_resources_concurrently() {
                         StatusCode::UNAUTHORIZED,
                         Json(serde_json::json!({ "error": "unauthenticated" })),
                     );
+                }
+                if let Some(scope) = params.get("type") {
+                    assert_eq!(cookie, "pterodactyl_session=valid-admin");
+                    let page = params.get("page").map(String::as_str);
+                    let ids = match (scope.as_str(), page) {
+                        ("admin-all", Some("1")) => vec!["srv-1", "srv-2"],
+                        ("admin", Some("1")) => vec!["srv-3"],
+                        ("admin-all" | "admin", Some("2")) => vec!["srv-3", "srv-4"],
+                        _ => panic!("unexpected server list query"),
+                    };
+                    return (StatusCode::OK, Json(serde_json::json!({
+                        "meta":{"pagination":{"total_pages":2}},
+                        "data":ids.into_iter().map(|id|serde_json::json!({"attributes":{"identifier":id}})).collect::<Vec<_>>()
+                    })));
                 }
                 (
                     StatusCode::OK,
@@ -938,6 +960,7 @@ async fn client_overview_fetches_servers_and_resources_concurrently() {
 
     // Authenticated -> 200 with servers + concurrent resources
     let res = app
+        .clone()
         .oneshot(
             Request::builder()
                 .uri("/api/seprator/client/overview")
@@ -960,6 +983,25 @@ async fn client_overview_fetches_servers_and_resources_concurrently() {
         payload["resources"]["srv-2"]["attributes"]["resources"]["cpu_absolute"],
         44.0
     );
+
+    for (scope, ids) in [
+        ("admin", vec!["srv-3", "srv-4"]),
+        ("admin-all", vec!["srv-1", "srv-2", "srv-3", "srv-4"]),
+    ] {
+        let request = |cookie| Request::builder()
+            .uri(format!("/api/seprator/client/overview?type={scope}"))
+            .header(header::COOKIE, cookie)
+            .body(Body::empty()).unwrap();
+        let denied = app.clone().oneshot(request("pterodactyl_session=valid")).await.unwrap();
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+        let res = app.clone().oneshot(request("pterodactyl_session=valid-admin")).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let payload: Value = serde_json::from_slice(&to_bytes(res.into_body(), 8192).await.unwrap()).unwrap();
+        let actual: Vec<_> = payload["servers"]["data"].as_array().unwrap().iter()
+            .map(|item| item["attributes"]["identifier"].as_str().unwrap()).collect();
+        assert_eq!(actual, ids);
+        assert_eq!(payload["resources"].as_object().unwrap().len(), ids.len());
+    }
 
     server_handle.abort();
 }

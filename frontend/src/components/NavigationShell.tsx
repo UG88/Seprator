@@ -32,7 +32,7 @@ interface NavigationShellProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
   onOpenPalette: () => void;
-  children: React.ReactNode;
+  children: (isAdmin: boolean) => React.ReactNode;
 }
 
 interface AccountInfo {
@@ -63,9 +63,10 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
-  const [account, setAccount] = useState<AccountInfo | null>(() =>
-    getSessionCache<AccountInfo>('seprator:cache:account')
-  );
+  const [account, setAccount] = useState<AccountInfo | null>(() => {
+    const cached = getSessionCache<AccountInfo>('seprator:cache:account');
+    return cached ? { ...cached, admin: false } : null;
+  });
   const topProfileRef = useRef<HTMLDivElement>(null);
   const sidebarProfileRef = useRef<HTMLDivElement>(null);
   const navPreset = tokens.navPreset ?? 'grouped-dropdown';
@@ -83,6 +84,7 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
     let mounted = true;
     fetch('/api/client/account', {
       credentials: 'include',
+      cache: 'no-store',
       headers: { Accept: 'application/json' },
     })
       .then((r) => (r.ok ? r.json() : null))
@@ -92,7 +94,7 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
         const nextAccount = {
           username: String(a.username ?? 'User'),
           email: String(a.email ?? ''),
-          admin: Boolean(a.admin),
+          admin: a.admin === true,
         };
         setAccount(nextAccount);
         setSessionCache('seprator:cache:account', nextAccount);
@@ -156,15 +158,18 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
     };
   }, [mobileMenuOpen, moreSheetOpen]);
 
+  const isLivePanel = panelTarget !== 'standalone';
+  const canAccessAddons = !isLivePanel || Boolean(account?.admin);
+
   const allNavItems = [
     { to: '/', label: translate(locale, 'nav.servers'), shortLabel: 'Dashboard', icon: Server, end: true },
     { to: '/addons', label: translate(locale, 'nav.addons'), shortLabel: 'Addons', icon: Puzzle },
     { to: '/theme', label: translate(locale, 'nav.themeEditor'), shortLabel: 'Theme', icon: Palette },
     { to: '/workspace', label: translate(locale, 'nav.workspace'), shortLabel: 'Workspace', icon: LayoutGrid },
   ];
-  const navItems = isStudioIframe ? allNavItems.filter((item) => item.to !== '/theme') : allNavItems;
-
-  const isLivePanel = panelTarget !== 'standalone';
+  const navItems = allNavItems.filter(
+    (item) => !(isStudioIframe && item.to === '/theme') && !(!canAccessAddons && item.to === '/addons')
+  );
 
   const panelLinks = [
     { href: '/account', label: 'Account', icon: User },
@@ -587,7 +592,7 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
         <main className={`mx-auto w-full max-w-7xl min-w-0 flex-1 p-3 sm:p-4 md:p-6 ${mainPaddingBottom}`}>
           <SiteAlertBanner />
           <AdPlacements />
-          {children}
+          {children(account?.admin === true)}
         </main>
         <footer className="hidden border-t border-seprator-border px-6 py-3 text-center font-mono text-[11px] text-seprator-subtle md:block">
           Seprator v1.0.0 • UNTILGAMER (UG88)
@@ -670,7 +675,7 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
           <main className={`mx-auto w-full max-w-7xl min-w-0 flex-1 p-3 sm:p-4 md:p-6 ${mainPaddingBottom}`}>
             <SiteAlertBanner />
             <AdPlacements />
-            {children}
+            {children(account?.admin === true)}
           </main>
         </div>
       </div>
@@ -853,7 +858,7 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
         <main className={`mx-auto w-full max-w-7xl min-w-0 flex-1 p-3 sm:p-4 md:p-6 ${mainPaddingBottom}`}>
           <SiteAlertBanner />
           <AdPlacements />
-          {children}
+          {children(account?.admin === true)}
         </main>
       </div>
     </div>

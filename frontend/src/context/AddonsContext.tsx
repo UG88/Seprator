@@ -54,14 +54,21 @@ interface AddonsContextValue {
 
 const AddonsContext = createContext<AddonsContextValue | null>(null);
 const ADDONS_STORAGE_KEY = 'seprator:addons-enabled:v1';
+const ADDONS_CONFIG_STORAGE_KEY = 'seprator:addons-configs:v1';
+const isDeployedPanel = () => typeof window !== 'undefined' && Boolean(window.__SEPRATOR_ASSET_BASE__);
 
 export const AddonsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [addons, setAddons] = useState<AddonEntry[]>(() => {
     try {
       const saved = localStorage.getItem(ADDONS_STORAGE_KEY);
-      if (!saved) return INITIAL_ADDONS;
-      const enabledMap = JSON.parse(saved) as Record<string, boolean>;
-      return INITIAL_ADDONS.map((a) => (a.id in enabledMap ? { ...a, enabled: enabledMap[a.id] } : a));
+      const savedConfigs = localStorage.getItem(ADDONS_CONFIG_STORAGE_KEY);
+      const enabledMap = saved ? (JSON.parse(saved) as Record<string, boolean>) : {};
+      const configMap = savedConfigs ? (JSON.parse(savedConfigs) as Record<string, Record<string, unknown>>) : {};
+      return INITIAL_ADDONS.map((a) => ({
+        ...a,
+        enabled: a.id in enabledMap ? enabledMap[a.id] : a.enabled,
+        config: a.id in configMap ? configMap[a.id] : a.config,
+      }));
     } catch {
       return INITIAL_ADDONS;
     }
@@ -100,8 +107,13 @@ export const AddonsProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   useEffect(() => {
     try {
       const map: Record<string, boolean> = {};
-      for (const a of addons) map[a.id] = a.enabled;
+      const configMap: Record<string, Record<string, unknown>> = {};
+      for (const a of addons) {
+        map[a.id] = a.enabled;
+        if (a.config && Object.keys(a.config).length > 0) configMap[a.id] = a.config;
+      }
       localStorage.setItem(ADDONS_STORAGE_KEY, JSON.stringify(map));
+      localStorage.setItem(ADDONS_CONFIG_STORAGE_KEY, JSON.stringify(configMap));
     } catch {
       // ignore storage quota errors
     }
@@ -121,6 +133,7 @@ export const AddonsProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const saved = await r.json();
       setAddons((prev) => prev.map((a) => a.id === id ? { ...a, enabled: saved.enabled, config: saved.config ?? a.config } : a));
     }).catch((e) => {
+      if (!isDeployedPanel()) return;
       setAddons((prev) => prev.map((a) => a.id === id ? { ...a, enabled: current.enabled } : a));
       setError(e instanceof Error ? e.message : 'Could not save addon state.');
     });
@@ -142,7 +155,14 @@ export const AddonsProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const saved = await res.json();
       setAddons((prev) => prev.map((a) => a.id === id ? { ...a, enabled: saved.enabled, config: saved.config ?? config } : a));
       return true;
-    } catch (e) { setError(e instanceof Error ? e.message : 'Could not save addon settings.'); return false; }
+    } catch (e) {
+      if (!isDeployedPanel()) {
+        setAddons((prev) => prev.map((a) => (a.id === id ? { ...a, config } : a)));
+        return true;
+      }
+      setError(e instanceof Error ? e.message : 'Could not save addon settings.');
+      return false;
+    }
   };
 
   const applyStack = (stackId: string, gameFamily?: string) => {
@@ -159,6 +179,7 @@ export const AddonsProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       void fetch(`/api/seprator/addons/${encodeURIComponent(addon.id)}`, { method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true, config: addon.config ?? {} }) })
         .then((r) => { if (!r.ok) throw new Error(`Could not enable ${addon.name}`); })
         .catch((e) => {
+          if (!isDeployedPanel()) return;
           setAddons((prev) => prev.map((a) => a.id === addon.id ? { ...a, enabled: false } : a));
           setError(e instanceof Error ? e.message : 'Could not apply addon stack.');
         });
