@@ -426,6 +426,12 @@ async fn save_addon(
                 )
             })?;
         }
+        if matches!(def.id, "minecraft-mod-installer" | "minecraft-plugin-installer") {
+            crate::games::content::validate(&config, def.id, server.is_none())?;
+        }
+        if def.id == "subdomain-manager" {
+            crate::subdomains::validate(&config, server.is_none())?;
+        }
         if def.id == "arma-reforger-mod-manager" {
             crate::games::reforger::config_path(config.get("config_path"))?;
         }
@@ -694,7 +700,7 @@ pub(crate) fn scoped_addon<'a>(
         .or_else(|| uuid.and_then(|id| entries.get(&server_addon_key(id, addon_id))))
 }
 
-async fn authorize_admin(
+pub(crate) async fn authorize_admin(
     state: &AppState,
     headers: &HeaderMap,
 ) -> Result<(), (StatusCode, Json<ApiError>)> {
@@ -1277,7 +1283,7 @@ pub async fn client_overview(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<OverviewQuery>,
-) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+) -> Result<Response, (StatusCode, Json<ApiError>)> {
     let origin = state.config.panel_origin.trim_end_matches('/').to_string();
     let forwarded = extract_forwarded_headers(&headers);
     let mut servers = fetch_server_page(&state, &origin, &forwarded, 1).await?;
@@ -1355,9 +1361,11 @@ pub async fn client_overview(
         meta.remove("pagination");
     }
     servers["data"] = Value::Array(entries);
-    Ok(Json(
-        serde_json::json!({ "servers": servers, "resources": resources }),
-    ))
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(serde_json::json!({ "servers": servers, "resources": resources })),
+    )
+        .into_response())
 }
 
 async fn fetch_server_page(

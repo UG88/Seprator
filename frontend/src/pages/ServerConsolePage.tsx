@@ -1,3 +1,4 @@
+import { ConsoleAssistant } from '../components/ConsoleAssistant';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
@@ -408,8 +409,8 @@ const ConsoleView: React.FC<{ server: PteroServer }> = ({ server }) => {
   const primaryAlloc = server.allocations.find((a) => a.is_default) ?? server.allocations[0];
   const addr = primaryAlloc
     ? `${primaryAlloc.ip_alias || primaryAlloc.ip}:${primaryAlloc.port}`
-    : '0.0.0.0:25565';
-  const state = resources?.current_state ?? 'offline';
+    : 'Allocation unavailable';
+  const state = resources?.current_state ?? 'unknown';
 
   const handleSendCommand = (e: React.FormEvent) => {
     e.preventDefault();
@@ -532,12 +533,13 @@ const ConsoleView: React.FC<{ server: PteroServer }> = ({ server }) => {
               {state}
             </span>
             <span className="font-mono text-[11px] text-seprator-muted">
-              Uptime: {formatUptime(resources?.resources.uptime ?? 0)}
+              Uptime: {resources ? formatUptime(resources.resources.uptime) : 'Unavailable'}
             </span>
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs">
             <button
               type="button"
+              disabled={!primaryAlloc}
               onClick={() => {
                 navigator.clipboard?.writeText(addr);
                 setCopiedAddr(true);
@@ -767,6 +769,7 @@ const ConsoleView: React.FC<{ server: PteroServer }> = ({ server }) => {
               </button>
             </>}
           </div>
+          {canShareLog && <ConsoleAssistant key={server.identifier} serverId={server.identifier} lines={lines} />}
           {shareUrl && <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
             <a href={shareUrl} target="_blank" rel="noreferrer" className="max-w-full truncate text-sky-400 underline">Expires {shareExpiresAt ? new Date(shareExpiresAt).toLocaleString() : 'according to server policy'} · {shareUrl}</a>
             <button type="button" onClick={() => { void navigator.clipboard?.writeText(shareUrl); }} className="rounded border border-seprator-border px-2 py-1 text-seprator-muted hover:text-seprator-text">Copy link</button>

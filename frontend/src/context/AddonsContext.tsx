@@ -135,7 +135,10 @@ export const AddonsProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ enabled: current.enabled, config }),
       });
-      if (!res.ok) throw new Error(`Addon settings failed (HTTP ${res.status})`);
+      if (!res.ok) {
+        const detail = await res.json().catch(() => null);
+        throw new Error(typeof detail?.message === 'string' ? detail.message : `Addon settings failed (HTTP ${res.status})`);
+      }
       const saved = await res.json();
       setAddons((prev) => prev.map((a) => a.id === id ? { ...a, enabled: saved.enabled, config: saved.config ?? config } : a));
       return true;

@@ -10,129 +10,19 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use reqwest::{Method, RequestBuilder, Url};
-use serde::Deserialize;
+use reqwest::Method;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
-use std::{io::Seek, time::Duration};
+use std::io::Seek;
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio_stream::StreamExt;
 use tokio_util::io::ReaderStream;
 use zip::{write::SimpleFileOptions, ZipWriter};
 
-use crate::handlers::{
-    authorize_server, enforce_scope, panel_request, scoped_addon, server_compatibility, server_ids,
-};
 use crate::AppState;
-use seprator_core::{find_addon, ApiError};
 
 const ADDON: &str = "minecraft-bedrock-map-manager";
-const TRANSFER_TIMEOUT: Duration = Duration::from_secs(300);
-type Error = (StatusCode, Json<ApiError>);
-type Result<T> = std::result::Result<T, Error>;
-
-fn error(status: StatusCode, message: impl Into<String>) -> Error {
-    (
-        status,
-        Json(ApiError {
-            code: "bedrock_world_transfer".into(),
-            message: message.into(),
-        }),
-    )
-}
-fn invalid(message: impl ToString) -> Error {
-    error(StatusCode::UNPROCESSABLE_ENTITY, message.to_string())
-}
-fn storage(_: impl std::fmt::Display) -> Error {
-    error(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "Could not process temporary world data on the sidecar",
-    )
-}
-fn conflict(message: &str) -> Error {
-    error(StatusCode::CONFLICT, message)
-}
-
-#[derive(Deserialize)]
-struct Envelope<T> {
-    attributes: T,
-}
-
-#[derive(Deserialize, PartialEq, Eq)]
-struct FileEntry {
-    name: String,
-    is_file: bool,
-    is_symlink: bool,
-    size: u64,
-    modified_at: String,
-}
-
-struct Panel {
-    state: AppState,
-    headers: HeaderMap,
-    base: String,
-    server: String,
-}
-
+use super::panel::*;
 impl Panel {
-    async fn open(state: AppState, headers: HeaderMap, id: &str, addon: &str) -> Result<Self> {
-        let server = authorize_server(&state, &headers, id).await?;
-        if !server_compatibility(&server).supports(addon) {
-            return Err(conflict(
-                "This operation requires a Minecraft Bedrock server",
-            ));
-        }
-        {
-            let settings = state.addons.read().map_err(storage)?;
-            enforce_scope(&server, settings.get(addon))?;
-            let default = find_addon(addon)
-                .expect("registered Bedrock addon")
-                .default_enabled;
-            if !settings.get(addon).map_or(default, |s| s.enabled)
-                || !scoped_addon(&settings, &server, addon).map_or(default, |s| s.enabled)
-            {
-                return Err(error(
-                    StatusCode::FORBIDDEN,
-                    "Enable this Bedrock addon globally and on this server",
-                ));
-            }
-        }
-        let identifier = server_ids(&server).0.to_owned();
-        let base = format!(
-            "{}/api/client/servers/{identifier}",
-            state.config.panel_origin.trim_end_matches('/')
-        );
-        Ok(Self {
-            state,
-            headers,
-            base,
-            server: identifier,
-        })
-    }
-    fn request(&self, method: Method, route: &str) -> RequestBuilder {
-        panel_request(
-            self.state
-                .http_client
-                .request(method, format!("{}/{route}", self.base)),
-            &self.headers,
-        )
-    }
-    async fn directory(&self, path: &str) -> Result<Vec<FileEntry>> {
-        #[derive(Deserialize)]
-        struct Listing {
-            data: Vec<Envelope<FileEntry>>,
-        }
-        let response = send(
-            self.request(Method::GET, "files/list")
-                .query(&[("directory", path)]),
-        )
-        .await?;
-        let listing: Listing = response
-            .json()
-            .await
-            .map_err(|_| error(StatusCode::BAD_GATEWAY, "Invalid panel file listing"))?;
-        Ok(listing.data.into_iter().map(|v| v.attributes).collect())
-    }
     async fn worlds_root(&self) -> Result<bool> {
         match self
             .directory("/")
@@ -147,89 +37,6 @@ impl Panel {
             )),
         }
     }
-    async fn require_offline(&self, message: &str) -> Result<()> {
-        let response = send(self.request(Method::GET, "resources")).await?;
-        let state: Value = response
-            .json()
-            .await
-            .map_err(|_| error(StatusCode::BAD_GATEWAY, "Invalid panel resource response"))?;
-        if state
-            .pointer("/attributes/current_state")
-            .and_then(Value::as_str)
-            != Some("offline")
-        {
-            return Err(conflict(message));
-        }
-        Ok(())
-    }
-    async fn mutation(&self, method: Method, action: &str, data: Value) -> Result<()> {
-        send(
-            self.request(method, &format!("files/{action}"))
-                .json(&data)
-                .timeout(TRANSFER_TIMEOUT),
-        )
-        .await?;
-        Ok(())
-    }
-    async fn signed(&self, action: &str, file: Option<&str>) -> Result<Url> {
-        let mut request = self.request(Method::GET, &format!("files/{action}"));
-        if let Some(file) = file {
-            request = request.query(&[("file", file)]);
-        }
-        let response: Value = send(request)
-            .await?
-            .json()
-            .await
-            .map_err(|_| error(StatusCode::BAD_GATEWAY, "Invalid signed file response"))?;
-        response
-            .pointer("/attributes/url")
-            .and_then(Value::as_str)
-            .and_then(|s| Url::parse(s).ok())
-            .filter(|u| {
-                matches!(u.scheme(), "https" | "http")
-                    && u.username().is_empty()
-                    && u.password().is_none()
-                    && u.host().is_some()
-                    && u.query_pairs().any(|(k, v)| k == "token" && !v.is_empty())
-            })
-            .ok_or_else(|| {
-                error(
-                    StatusCode::BAD_GATEWAY,
-                    "The panel did not issue a signed Wings transfer URL",
-                )
-            })
-    }
-    fn config_lock(&self) -> &tokio::sync::Mutex<()> {
-        let index = usize::from(Sha256::digest(self.server.as_bytes())[0])
-            % self.state.game_config_locks.len();
-        &self.state.game_config_locks[index]
-    }
-    fn permit(&self) -> Result<tokio::sync::OwnedSemaphorePermit> {
-        self.state
-            .world_transfers
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| {
-                error(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "Two world transfers are already active. Retry after one finishes.",
-                )
-            })
-    }
-}
-
-async fn send(request: RequestBuilder) -> Result<reqwest::Response> {
-    let response = request.send().await.map_err(|_| {
-        error(
-            StatusCode::BAD_GATEWAY,
-            "Could not reach the panel or Wings file endpoint",
-        )
-    })?;
-    if !response.status().is_success() {
-        let status = response.status();
-        return Err(error(if status.is_redirection() { StatusCode::BAD_GATEWAY } else { status }, format!("Panel or Wings refused the request (HTTP {}). Check the server permissions and limits.",status.as_u16())));
-    }
-    Ok(response)
 }
 
 pub async fn list(

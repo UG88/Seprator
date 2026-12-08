@@ -293,7 +293,7 @@ async fn write_private_file(path: PathBuf, bytes: Vec<u8>) -> Result<(), String>
     .map_err(|err| err.to_string())?
 }
 
-fn sanitize_log(input: &str) -> String {
+pub(crate) fn sanitize_log(input: &str) -> String {
     let mut output = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
     while let Some(character) = chars.next() {
@@ -333,7 +333,7 @@ fn sanitize_log(input: &str) -> String {
 
 const MASK: &str = "[REDACTED]";
 
-fn redact_log(input: &str) -> String {
+pub(crate) fn redact_log(input: &str) -> String {
     let mut output = String::with_capacity(input.len());
     let mut private_key = false;
     for (index, line) in input.lines().enumerate() {

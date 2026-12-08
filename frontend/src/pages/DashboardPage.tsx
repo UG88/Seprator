@@ -50,14 +50,16 @@ export const DashboardPage: React.FC = () => {
 
   useEffect(() => {
     let mounted = true;
-    let inFlight = false;
+    let activeRequest: AbortController | null = null;
     let history = new Map<string, Array<{ cpu: number; memory: number }>>();
 
     const refresh = async () => {
-      if (inFlight) return;
-      inFlight = true;
+      if (activeRequest) return;
+      const request = new AbortController();
+      activeRequest = request;
+      const timeout = window.setTimeout(() => request.abort(), 60000);
       try {
-        const overview = await getClientOverview();
+        const overview = await getClientOverview(true, request.signal);
         if (!mounted) return;
         if (!overview) {
           setFetchError('Could not load the panel server list. Retrying automatically.');
@@ -87,7 +89,8 @@ export const DashboardPage: React.FC = () => {
         setFetchError('');
         setServers(mapped);
       } finally {
-        inFlight = false;
+        window.clearTimeout(timeout);
+        activeRequest = null;
         if (mounted) setLoading(false);
       }
     };
@@ -97,6 +100,7 @@ export const DashboardPage: React.FC = () => {
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       mounted = false;
+      activeRequest?.abort();
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };

@@ -71,6 +71,8 @@ pub struct AppState {
     pub panel_settings: Arc<RwLock<PanelSettings>>,
     pub(crate) world_transfers: Arc<tokio::sync::Semaphore>,
     pub(crate) game_config_locks: Arc<[tokio::sync::Mutex<()>; 64]>,
+    pub(crate) assistant_requests: Arc<tokio::sync::Mutex<Vec<(String, std::time::Instant)>>>,
+    pub(crate) dns_lock: Arc<tokio::sync::Mutex<()>>,
     pub log_share_lock: Arc<tokio::sync::Mutex<()>>,
     pub http_client: reqwest::Client,
 }
@@ -109,6 +111,8 @@ impl AppState {
             panel_settings: Arc::new(RwLock::new(initial_settings)),
             world_transfers: Arc::new(tokio::sync::Semaphore::new(2)),
             game_config_locks: Arc::new(std::array::from_fn(|_| tokio::sync::Mutex::new(()))),
+            assistant_requests: Arc::new(tokio::sync::Mutex::new(Vec::new())),
+            dns_lock: Arc::new(tokio::sync::Mutex::new(())),
             log_share_lock: Arc::new(tokio::sync::Mutex::new(())),
             http_client,
         }

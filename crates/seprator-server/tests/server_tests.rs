@@ -948,6 +948,7 @@ async fn client_overview_fetches_servers_and_resources_concurrently() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()[header::CACHE_CONTROL], "private, no-store");
     let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
     let payload: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(payload["servers"]["data"].as_array().unwrap().len(), 2);

@@ -1,6 +1,7 @@
 //! Bedrock eggs that use BEDROCK_VERSION in their panel installer.
 use super::*;
-use serde::Serialize;
+use crate::handlers::authorize_server;
+use serde::{Deserialize, Serialize};
 
 const VERSION_ADDON: &str = "minecraft-bedrock-version-changer";
 const VARIABLE: &str = "BEDROCK_VERSION";

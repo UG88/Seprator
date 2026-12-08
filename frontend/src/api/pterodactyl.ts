@@ -247,9 +247,9 @@ function usableResources(value: unknown): value is PteroResources {
       .every((measure) => Number.isFinite(measure) && measure >= 0));
 }
 
-export async function getServerResources(id: string): Promise<PteroResources> {
+export async function getServerResources(id: string, signal?: AbortSignal): Promise<PteroResources> {
   const res = await pteroFetch<{ attributes: PteroResources }>(
-    `/api/client/servers/${encodeURIComponent(id)}/resources`
+    `/api/client/servers/${encodeURIComponent(id)}/resources`, { cache: 'no-store', signal }
   );
   if (!usableResources(res.attributes)) throw new Error('The panel returned incomplete resource measurements.');
   return res.attributes;
@@ -302,17 +302,17 @@ export interface ClientOverviewResponse {
   resources: Record<string, { attributes?: PteroResources } & Partial<PteroResources>>;
 }
 
-export async function getClientOverview(withResources = true): Promise<{
+export async function getClientOverview(withResources = true, signal?: AbortSignal): Promise<{
   entries: Array<Record<string, unknown>>;
   resourcesById: Record<string, PteroResources>;
 } | null> {
   try {
     const res = await fetch(`/api/seprator/client/overview?resources=${withResources}`, {
-      credentials: 'include',
+      credentials: 'include', cache: 'no-store', signal,
       headers: { Accept: 'application/json' },
     });
     if (!res.ok) {
-      if (res.status === 404 || res.status >= 500) return directClientOverview(withResources).catch(() => null);
+      if (res.status === 404 || res.status >= 500) return directClientOverview(withResources, signal).catch(() => null);
       return null;
     }
     const json = (await res.json()) as ClientOverviewResponse | null;
@@ -332,16 +332,17 @@ export async function getClientOverview(withResources = true): Promise<{
     }
     return { entries, resourcesById };
   } catch {
-    return directClientOverview(withResources).catch(() => null);
+    if (signal?.aborted) return null;
+    return directClientOverview(withResources, signal).catch(() => null);
   }
 }
 
-async function directClientOverview(withResources: boolean) {
+async function directClientOverview(withResources: boolean, signal?: AbortSignal) {
   const servers = new Map<string, Record<string, unknown>>();
   let pages = 1;
   for (let page = 1; page <= pages; page++) {
     const result = await pteroFetch<{ data: Record<string, unknown>[]; meta?: { pagination?: { total_pages: number } } }>(
-      `/api/client?include=egg&per_page=100&page=${page}`,
+      `/api/client?include=egg&per_page=100&page=${page}`, { cache: 'no-store', signal },
     );
     if (!Array.isArray(result.data)) return null;
     if (page === 1) pages = result.meta?.pagination?.total_pages ?? 1;
@@ -357,10 +358,12 @@ async function directClientOverview(withResources: boolean) {
     const ids = servers.keys();
     await Promise.all(Array.from({ length: Math.min(8, servers.size) }, async () => {
       for (const id of ids) {
-        try { resourcesById[id] = await getServerResources(id); } catch { /* This server's measurements are unavailable. */ }
+        if (signal?.aborted) break;
+        try { resourcesById[id] = await getServerResources(id, signal); } catch { /* This server's measurements are unavailable. */ }
       }
     }));
   }
+  if (signal?.aborted) return null;
   return { entries: [...servers.values()], resourcesById };
 }
 
