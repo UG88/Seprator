@@ -11,9 +11,14 @@ import {
 } from '../../api/pterodactyl';
 import { ServerShell } from '../../components/ServerShell';
 import { ConfirmModal } from '../../components/ConfirmModal';
+import { useAddons, useServerAddons } from '../../context/AddonsContext';
 
 export const DatabasesPage: React.FC = () => {
   const { id = '' } = useParams<{ id: string }>();
+  const { addons } = useAddons();
+  const serverAddons = useServerAddons(id);
+  const databaseAddonEnabled = addons.some((addon) => addon.id === 'database-manager' && addon.enabled)
+    && serverAddons.enabled('database-manager');
   const [databases, setDatabases] = useState<PteroDatabase[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -30,6 +35,7 @@ export const DatabasesPage: React.FC = () => {
 
   const load = useCallback(async () => {
     if (!id) return;
+    if (!databaseAddonEnabled) { setDatabases([]); setLoading(false); return; }
     setLoading(true);
     setError(null);
     try {
@@ -39,7 +45,7 @@ export const DatabasesPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, databaseAddonEnabled]);
 
   useEffect(() => {
     load();
@@ -102,6 +108,7 @@ export const DatabasesPage: React.FC = () => {
     <ServerShell sectionTitle="Databases">
       {({ server }) => (
         <div className="space-y-4 seprator-fade-up">
+          {!databaseAddonEnabled ? <div role="status" className="seprator-glass p-5"><h1 className="text-sm font-semibold text-seprator-text">Database Manager is disabled</h1><p className="mt-1 text-xs text-seprator-muted">Enable the addon globally and for this server to manage databases here.</p></div> : <>
           <div className="seprator-glass flex flex-wrap items-center justify-between gap-3 p-4">
             <div>
               <h1 className="font-display text-base font-bold text-seprator-text">Databases</h1>
@@ -155,7 +162,7 @@ export const DatabasesPage: React.FC = () => {
                       </div>
                       <div>
                         <h3 className="font-mono text-sm font-semibold text-seprator-text">{db.name}</h3>
-                        <p className="font-mono text-[11px] text-seprator-muted">
+                        <p tabIndex={0} className="seprator-private font-mono text-[11px] text-seprator-muted">
                           {db.host.address}:{db.host.port}
                         </p>
                       </div>
@@ -192,7 +199,7 @@ export const DatabasesPage: React.FC = () => {
                   <div className="grid grid-cols-2 gap-2 rounded-lg border border-seprator-border bg-seprator-surface/50 p-3 text-xs">
                     <div>
                       <span className="text-[10px] uppercase tracking-wider text-seprator-subtle">Username</span>
-                      <p className="truncate font-mono text-seprator-text">{db.username}</p>
+                      <p tabIndex={0} className="seprator-private truncate font-mono text-seprator-text">{db.username}</p>
                     </div>
                     <div>
                       <span className="text-[10px] uppercase tracking-wider text-seprator-subtle">Connections From</span>
@@ -220,8 +227,9 @@ export const DatabasesPage: React.FC = () => {
               ))}
             </div>
           )}
+          </>}
 
-          {modalOpen &&
+          {databaseAddonEnabled && modalOpen &&
             createPortal(
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
                 <form onSubmit={handleCreate} className="seprator-glass w-[calc(100%-2rem)] max-w-md space-y-4 p-5">
@@ -277,7 +285,7 @@ export const DatabasesPage: React.FC = () => {
               document.body
             )}
           <ConfirmModal
-            open={Boolean(deleteTarget)}
+            open={databaseAddonEnabled && Boolean(deleteTarget)}
             title="Delete Database"
             description={`Are you sure you want to delete database "${deleteTarget?.name ?? ''}"? All data stored in it will be permanently lost.`}
             confirmLabel="Delete Database"

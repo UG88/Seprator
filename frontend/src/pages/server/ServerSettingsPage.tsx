@@ -153,7 +153,7 @@ const SettingsBody: React.FC<SettingsBodyProps> = ({ serverId, server, loading, 
                   type="text"
                   readOnly
                   value={sftpAddress}
-                  className="seprator-input flex-1 font-mono"
+                  className="seprator-private seprator-input flex-1 font-mono"
                 />
                 <button
                   type="button"

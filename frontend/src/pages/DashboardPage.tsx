@@ -1,8 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Pencil, Plus, RotateCcw, Save, Search, Trash2 } from 'lucide-react';
-import { SAMPLE_SERVERS } from '../data/servers';
 import { ServerItem, ServerStatus } from '../types/seprator';
-import { PteroResources, getClientOverview, getServerResources, getSessionCache, setSessionCache } from '../api/pterodactyl';
+import { mapPanelServer, getClientOverview, sendPowerSignal } from '../api/pterodactyl';
 import { SepratorSelect } from '../components/SepratorSelect';
 import {
   BarHeightOption,
@@ -22,6 +21,7 @@ import {
   ServerCardLayout,
 } from '../components/ServerCard';
 import { useServerCardConfig } from '../context/ServerCardContext';
+import { useNotifications } from '../context/NotificationsContext';
 
 type SortField = 'name' | 'cpu' | 'memory' | 'status';
 type EditorTab = 'presets' | 'layout' | 'buttons' | 'borders-bars' | 'fields';
@@ -41,163 +41,66 @@ const GRID_GAP_CLASSES: Record<GridGapOption, string> = {
 };
 
 export const DashboardPage: React.FC = () => {
-  const isDeployedPanel = typeof window !== 'undefined' && Boolean(window.__SEPRATOR_ASSET_BASE__);
-  const initialCachedServers = isDeployedPanel
-    ? getSessionCache<ServerItem[]>('seprator:cache:servers')
-    : null;
-  const [servers, setServers] = useState<ServerItem[]>(
-    isDeployedPanel ? (initialCachedServers ?? []) : SAMPLE_SERVERS
-  );
-  const [loading, setLoading] = useState(isDeployedPanel && !initialCachedServers);
-  const [isLivePanel, setIsLivePanel] = useState(isDeployedPanel);
+  const { notify } = useNotifications();
+  const knownStatuses = useRef(new Map<string, ServerStatus>());
+  const [servers, setServers] = useState<ServerItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState('');
+  const [powerMessage, setPowerMessage] = useState('');
 
   useEffect(() => {
     let mounted = true;
-    let pollId: number | undefined;
+    let inFlight = false;
+    let history = new Map<string, Array<{ cpu: number; memory: number }>>();
 
-    const mapEntry = (
-      entry: Record<string, unknown>,
-      idx: number,
-      liveResources?: Record<string, PteroResources>
-    ): ServerItem => {
-      const attr = (entry.attributes ?? {}) as Record<string, unknown>;
-      const limits = (attr.limits ?? {}) as Record<string, number>;
-      const rel = (attr.relationships ?? {}) as Record<string, unknown>;
-      const allocData = ((rel.allocations as Record<string, unknown> | undefined)?.data ?? []) as Array<{
-        attributes?: { ip?: string; ip_alias?: string; port?: number; is_default?: boolean };
-      }>;
-      const primaryAlloc = allocData.find((a) => a.attributes?.is_default) ?? allocData[0];
-      const ip = primaryAlloc?.attributes?.ip_alias || primaryAlloc?.attributes?.ip || '0.0.0.0';
-      const port = primaryAlloc?.attributes?.port ?? 25565;
-      const statusRaw = String(attr.status ?? '');
-      const baseStatus: ServerStatus =
-        statusRaw === 'installing'
-          ? 'installing'
-          : attr.is_suspended
-            ? 'offline'
-            : 'running';
-
-      const id = String(attr.identifier ?? `srv-${idx}`);
-      const res = liveResources?.[id] ?? getSessionCache<PteroResources>(`seprator:cache:res:${id}`);
-      const resolvedStatus: ServerStatus = res
-        ? res.current_state === 'running'
-          ? 'running'
-          : res.current_state === 'starting'
-            ? 'starting'
-            : baseStatus === 'installing'
-              ? 'installing'
-              : 'offline'
-        : baseStatus;
-
-      return {
-        id,
-        uuid: String(attr.uuid ?? ''),
-        name: String(attr.name ?? 'Server'),
-        node: String(attr.node ?? 'node-01'),
-        allocation: `${ip}:${port}`,
-        egg: String((attr.invocation as string | undefined)?.split(' ')[0] || 'Container'),
-        nest: 'Pterodactyl',
-        bannerGradient: 'from-indigo-500/25 via-cyan-500/10 to-transparent',
-        status: resolvedStatus,
-        cpuPercent: res ? Math.round(res.resources.cpu_absolute * 10) / 10 : 0,
-        cpuLimit: limits.cpu ?? 0,
-        memoryMb: res ? Math.round(res.resources.memory_bytes / 1048576) : 0,
-        memoryLimitMb: limits.memory ?? 0,
-        diskMb: res ? Math.round(res.resources.disk_bytes / 1048576) : 0,
-        diskLimitMb: limits.disk ?? 0,
-      };
-    };
-
-    const applyResourceMap = (byId: Map<string, PteroResources>) => {
-      if (byId.size === 0 || !mounted) return;
-      setServers((prev) => {
-        const next = prev.map((srv) => {
-          const r = byId.get(srv.id);
-          if (!r) return srv;
-          const stRaw = r.current_state;
-          const nextStatus: ServerStatus =
-            stRaw === 'running'
-              ? 'running'
-              : stRaw === 'starting'
-                ? 'starting'
-                : srv.status === 'installing'
-                  ? 'installing'
-                  : 'offline';
-          return {
-            ...srv,
-            status: nextStatus,
-            cpuPercent: Math.round(r.resources.cpu_absolute * 10) / 10,
-            memoryMb: Math.round(r.resources.memory_bytes / 1048576),
-            diskMb: Math.round(r.resources.disk_bytes / 1048576),
-          };
-        });
-        setSessionCache('seprator:cache:servers', next);
-        return next;
-      });
-    };
-
-    const loadInitial = async () => {
+    const refresh = async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
         const overview = await getClientOverview();
         if (!mounted) return;
-        let mapped: ServerItem[] | null = null;
-        let usedOverview = false;
-
-        if (overview) {
-          usedOverview = true;
-          mapped = overview.entries.map((entry, idx) => mapEntry(entry, idx, overview.resourcesById));
-        } else {
-          const r = await fetch('/api/client', {
-            credentials: 'include',
-            headers: { Accept: 'application/json' },
-          });
-          const json = r.ok ? await r.json() : null;
-          if (!mounted || !json || !Array.isArray(json.data)) {
-            if (mounted) setLoading(false);
-            return;
-          }
-          mapped = json.data.map((entry: Record<string, unknown>, idx: number) => mapEntry(entry, idx));
+        if (!overview) {
+          setFetchError('Could not load the panel server list. Retrying automatically.');
+          setServers([]);
+          history.clear();
+          knownStatuses.current.clear();
+          return;
         }
-
-        if (!mounted || !mapped) return;
-        setServers(mapped);
-        setSessionCache('seprator:cache:servers', mapped);
-        setIsLivePanel(true);
-        setLoading(false);
-
-        const refreshResources = async () => {
-          if (usedOverview) {
-            const ov = await getClientOverview();
-            if (ov && mounted) {
-              applyResourceMap(new Map(Object.entries(ov.resourcesById)));
-              return;
+        const nextHistory = new Map<string, Array<{ cpu: number; memory: number }>>();
+        const nextStatuses = new Map<string, ServerStatus>();
+        const mapped = overview.entries.map((entry) => {
+          const item = mapPanelServer(entry, overview.resourcesById);
+          if (item.metricsAvailable) {
+            const previous = knownStatuses.current.get(item.id);
+            const status = item.status;
+            if (previous && previous !== status && (status === 'running' || status === 'offline')) {
+              notify({ title: `${item.name} is ${status}`, message: `The panel reports that this server is ${status}.`, href: `/server/${encodeURIComponent(item.id)}` });
             }
+            nextStatuses.set(item.id, status);
+            item.history = [...(history.get(item.id) ?? []).slice(-17), { cpu: item.cpuPercent, memory: item.memoryMb }];
+            nextHistory.set(item.id, item.history);
           }
-          const results = await Promise.allSettled(
-            mapped!.map(async (srv) => ({ id: srv.id, res: await getServerResources(srv.id) }))
-          );
-          const byId = new Map<string, PteroResources>();
-          for (const res of results) {
-            if (res.status === 'fulfilled') byId.set(res.value.id, res.value.res);
-          }
-          applyResourceMap(byId);
-        };
-
-        if (!usedOverview) {
-          void refreshResources();
-        }
-        pollId = window.setInterval(refreshResources, 3000);
-      } catch {
+          return item;
+        });
+        history = nextHistory;
+        knownStatuses.current = nextStatuses;
+        setFetchError('');
+        setServers(mapped);
+      } finally {
+        inFlight = false;
         if (mounted) setLoading(false);
       }
     };
-
-    void loadInitial();
+    void refresh();
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 5000);
+    const onVisible = () => { if (!document.hidden) void refresh(); };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       mounted = false;
-      if (pollId !== undefined) window.clearInterval(pollId);
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
     };
-  }, []);
+  }, [notify]);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<ServerStatus | 'all'>('all');
   const [sortBy, setSortBy] = useState<SortField>('name');
@@ -246,38 +149,14 @@ export const DashboardPage: React.FC = () => {
     setTimeout(() => setCopiedId(null), 1400);
   };
 
-  const sendPower = (id: string, action: 'start' | 'restart' | 'stop' | 'kill') => {
-    if (isLivePanel) {
-      const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
-      const xsrf = match ? decodeURIComponent(match[1]) : '';
-      fetch(`/api/client/servers/${encodeURIComponent(id)}/power`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          ...(xsrf ? { 'X-XSRF-TOKEN': xsrf } : {}),
-        },
-        body: JSON.stringify({ signal: action }),
-      }).catch(() => {});
+  const sendPower = async (id: string, action: 'start' | 'restart' | 'stop' | 'kill') => {
+    setPowerMessage('');
+    try {
+      await sendPowerSignal(id, action);
+      setPowerMessage(`Panel accepted the ${action} request for ${servers.find((server) => server.id === id)?.name ?? id}.`);
+    } catch (cause) {
+      setPowerMessage(cause instanceof Error ? cause.message : 'The panel could not process the power request.');
     }
-    setServers((prev) =>
-      prev.map((s) => {
-        if (s.id !== id) return s;
-        if (action === 'stop' || action === 'kill') {
-          return { ...s, status: 'offline', cpuPercent: 0, memoryMb: 0 };
-        }
-        if (action === 'restart') {
-          return { ...s, status: 'starting', cpuPercent: Math.max(18, s.cpuPercent) };
-        }
-        return {
-          ...s,
-          status: 'running',
-          cpuPercent: s.cpuPercent || 24,
-          memoryMb: s.memoryMb || Math.round(s.memoryLimitMb * 0.35),
-        };
-      })
-    );
   };
 
   const handleSave = () => {
@@ -855,6 +734,7 @@ export const DashboardPage: React.FC = () => {
         </section>
       )}
 
+      {powerMessage && <p role="status" className="text-sm text-seprator-text">{powerMessage}</p>}
       {/* Server Grid */}
       {loading ? (
         <div className={gridClass}>
@@ -869,6 +749,8 @@ export const DashboardPage: React.FC = () => {
             </div>
           ))}
         </div>
+      ) : fetchError ? (
+        <p role="alert" className="seprator-glass p-4 text-sm text-amber-300">{fetchError}</p>
       ) : filtered.length === 0 ? (
         <div className="seprator-glass py-12 text-center text-sm text-seprator-muted">
           {servers.length === 0
@@ -887,7 +769,7 @@ export const DashboardPage: React.FC = () => {
                 server={s}
                 config={config}
                 copied={copiedId === s.id}
-                isLive={isLivePanel}
+                isLive
                 onCopyAddress={(addr) => copyAddress(s.id, addr)}
                 onPower={(action) => sendPower(s.id, action)}
               />

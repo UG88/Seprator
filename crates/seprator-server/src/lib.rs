@@ -1,12 +1,15 @@
 //! Seprator `sepratord` HTTP server library (`axum` + `tokio` + `tower-http`).
 
+pub mod games;
 pub mod handlers;
+pub mod log_shares;
 pub mod media;
 pub mod panel_css;
 pub mod state;
 pub mod telemetry;
 
-use axum::routing::{get, put};
+use axum::extract::DefaultBodyLimit;
+use axum::routing::{get, post, put};
 use axum::Router;
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::{Any, CorsLayer};
@@ -45,9 +48,46 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/seprator/admin.css", get(handlers::get_admin_css))
         .route("/api/seprator/addons", get(handlers::list_addons))
+        .route("/api/seprator/site-alert", get(handlers::get_site_alert))
+        .route("/api/seprator/ads-layout", get(handlers::get_ads_layout))
         .route(
             "/api/seprator/addons/{id}",
             put(handlers::toggle_addon).patch(handlers::toggle_addon),
+        )
+        .route(
+            "/api/seprator/servers/{server_id}/addons",
+            get(handlers::list_server_addons),
+        )
+        .route(
+            "/api/seprator/servers/{server_id}/addons/console-log/preview",
+            post(log_shares::preview).layer(DefaultBodyLimit::max(602 * 1024)),
+        )
+        .route(
+            "/api/seprator/servers/{server_id}/addons/console-log/share",
+            post(log_shares::create).layer(DefaultBodyLimit::max(602 * 1024)),
+        )
+        .route(
+            "/api/seprator/servers/{server_id}/addons/{id}",
+            put(handlers::toggle_server_addon).patch(handlers::toggle_server_addon),
+        )
+        .route(
+            "/api/seprator/servers/{server_id}/addons/bedrock/version",
+            get(games::bedrock::version::get).put(games::bedrock::version::pin),
+        )
+        .route(
+            "/api/seprator/servers/{server_id}/addons/bedrock/version/install",
+            post(games::bedrock::version::install),
+        )
+        .route("/api/seprator/servers/{server_id}/addons/bedrock/worlds", get(games::bedrock::list))
+        .route("/api/seprator/servers/{server_id}/addons/bedrock/worlds/{name}", get(games::bedrock::export).post(games::bedrock::import))
+        .route(
+            "/api/seprator/servers/{server_id}/addons/reforger/mods",
+            get(games::reforger::list).put(games::reforger::update)
+                .layer(DefaultBodyLimit::max(256 * 1024)),
+        )
+        .route(
+            "/api/seprator/servers/{server_id}/addons/minecraft/status",
+            get(handlers::minecraft_server_status),
         )
         .route(
             "/api/seprator/compat/detect",
@@ -57,6 +97,7 @@ pub fn build_router(state: AppState) -> Router {
             "/api/seprator/telemetry/stream",
             get(telemetry::telemetry_stream),
         )
+        .route("/api/seprator/log-shares/{token}", get(log_shares::get))
         .route("/seprator-media/{*path}", get(media::serve_media))
         .layer(CompressionLayer::new())
         .layer(cors)

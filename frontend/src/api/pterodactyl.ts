@@ -1,3 +1,6 @@
+import type { ServerItem, ServerStatus } from '../types/seprator';
+import { detectGameFamily, displayGameMetadata } from '../data/gameFamily';
+
 function getXsrfToken(): string {
   const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
   return match ? decodeURIComponent(match[1]) : '';
@@ -60,6 +63,8 @@ export interface PteroServer {
   limits: { memory: number; swap: number; disk: number; io: number; cpu: number };
   feature_limits: { databases: number; allocations: number; backups: number };
   allocations: PteroAllocation[];
+  egg: string;
+  nest: string;
 }
 
 export interface PteroResources {
@@ -188,10 +193,14 @@ export interface PteroSshKey {
 // --- Server Details, Resources, WebSocket & Power ---
 export async function getServer(id: string): Promise<PteroServer> {
   const res = await pteroFetch<{ attributes: Record<string, unknown> }>(
-    `/api/client/servers/${encodeURIComponent(id)}`
+    `/api/client/servers/${encodeURIComponent(id)}?include=egg`
   );
   const a = res.attributes;
   const rel = (a.relationships ?? {}) as Record<string, { data?: Array<{ attributes: PteroAllocation }> }>;
+  const eggRelation = (a.relationships as Record<string, unknown> | undefined)?.egg;
+  const eggData = eggRelation && typeof eggRelation === 'object' ? ((eggRelation as { data?: unknown }).data ?? eggRelation) : undefined;
+  const eggRecord = Array.isArray(eggData) ? eggData[0] : eggData;
+  const eggAttributes = eggRecord && typeof eggRecord === 'object' ? ((eggRecord as Record<string, unknown>).attributes ?? eggRecord) as Record<string, unknown> : {};
   return {
     identifier: String(a.identifier),
     uuid: String(a.uuid),
@@ -207,6 +216,8 @@ export async function getServer(id: string): Promise<PteroServer> {
     limits: a.limits as PteroServer['limits'],
     feature_limits: a.feature_limits as PteroServer['feature_limits'],
     allocations: (rel.allocations?.data ?? []).map((x) => x.attributes),
+    egg: String(eggAttributes.name ?? a.egg ?? ''),
+    nest: String(eggAttributes.nest_name ?? eggAttributes.nest ?? a.nest ?? ''),
   };
 }
 
@@ -227,12 +238,63 @@ export function setSessionCache<T>(key: string, value: T): void {
   }
 }
 
+function usableResources(value: unknown): value is PteroResources {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Partial<PteroResources>;
+  const metrics = record.resources;
+  return ['running', 'starting', 'stopping', 'offline'].includes(String(record.current_state))
+    && Boolean(metrics && [metrics.cpu_absolute, metrics.memory_bytes, metrics.disk_bytes]
+      .every((measure) => Number.isFinite(measure) && measure >= 0));
+}
+
 export async function getServerResources(id: string): Promise<PteroResources> {
   const res = await pteroFetch<{ attributes: PteroResources }>(
     `/api/client/servers/${encodeURIComponent(id)}/resources`
   );
-  setSessionCache(`seprator:cache:res:${id}`, res.attributes);
+  if (!usableResources(res.attributes)) throw new Error('The panel returned incomplete resource measurements.');
   return res.attributes;
+}
+
+export function mapPanelServer(
+  entry: Record<string, unknown>,
+  liveResources?: Record<string, PteroResources>,
+): ServerItem {
+  const attr = (entry.attributes ?? entry) as Record<string, unknown>;
+  const limits = (attr.limits ?? {}) as Record<string, number>;
+  const rel = (attr.relationships ?? {}) as Record<string, unknown>;
+  const allocData = ((rel.allocations as Record<string, unknown> | undefined)?.data ?? []) as Array<{
+    attributes?: { ip?: string; ip_alias?: string; port?: number; is_default?: boolean };
+  }>;
+  const primaryAlloc = allocData.find((a) => a.attributes?.is_default) ?? allocData[0];
+  const ip = primaryAlloc?.attributes?.ip_alias || primaryAlloc?.attributes?.ip || '';
+  const port = primaryAlloc?.attributes?.port;
+  const statusRaw = String(attr.status ?? '');
+  const eggMeta = rel.egg ?? attr.egg;
+  const nestMeta = rel.nest ?? attr.nest;
+  const gameFamily = detectGameFamily(nestMeta, eggMeta, attr.docker_image, attr.invocation);
+  const id = String(attr.identifier ?? attr.uuid);
+  const res = liveResources?.[id];
+  const resolvedStatus: ServerStatus = statusRaw === 'installing' || attr.is_installing
+    ? 'installing' : attr.is_suspended ? 'offline' : res?.current_state ?? 'unknown';
+
+  return {
+    id,
+    uuid: String(attr.uuid ?? ''),
+    name: String(attr.name ?? 'Server'),
+    node: String(attr.node ?? '—'),
+    allocation: ip && port ? `${ip}:${port}` : '—',
+    egg: displayGameMetadata(eggMeta, (attr.invocation as string | undefined)?.split(' ')[0] || gameFamily || 'Unknown egg'),
+    nest: displayGameMetadata(nestMeta, gameFamily || 'Unknown nest'),
+    bannerGradient: 'from-indigo-500/25 via-cyan-500/10 to-transparent',
+    status: resolvedStatus,
+    metricsAvailable: Boolean(res),
+    cpuPercent: res ? Math.round(res.resources.cpu_absolute * 10) / 10 : 0,
+    cpuLimit: limits.cpu ?? 0,
+    memoryMb: res ? Math.round(res.resources.memory_bytes / 1048576) : 0,
+    memoryLimitMb: limits.memory ?? 0,
+    diskMb: res ? Math.round(res.resources.disk_bytes / 1048576) : 0,
+    diskLimitMb: limits.disk ?? 0,
+  };
 }
 
 export interface ClientOverviewResponse {
@@ -240,16 +302,19 @@ export interface ClientOverviewResponse {
   resources: Record<string, { attributes?: PteroResources } & Partial<PteroResources>>;
 }
 
-export async function getClientOverview(): Promise<{
+export async function getClientOverview(withResources = true): Promise<{
   entries: Array<Record<string, unknown>>;
   resourcesById: Record<string, PteroResources>;
 } | null> {
   try {
-    const res = await fetch('/api/seprator/client/overview', {
+    const res = await fetch(`/api/seprator/client/overview?resources=${withResources}`, {
       credentials: 'include',
       headers: { Accept: 'application/json' },
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      if (res.status === 404 || res.status >= 500) return directClientOverview(withResources).catch(() => null);
+      return null;
+    }
     const json = (await res.json()) as ClientOverviewResponse | null;
     if (!json) return null;
     const entries = Array.isArray(json.servers)
@@ -261,15 +326,42 @@ export async function getClientOverview(): Promise<{
     const resourcesById: Record<string, PteroResources> = {};
     for (const [id, raw] of Object.entries(json.resources ?? {})) {
       const attrs = (raw?.attributes ?? raw) as PteroResources | undefined;
-      if (attrs && attrs.resources) {
+      if (usableResources(attrs)) {
         resourcesById[id] = attrs;
-        setSessionCache(`seprator:cache:res:${id}`, attrs);
       }
     }
     return { entries, resourcesById };
   } catch {
-    return null;
+    return directClientOverview(withResources).catch(() => null);
   }
+}
+
+async function directClientOverview(withResources: boolean) {
+  const servers = new Map<string, Record<string, unknown>>();
+  let pages = 1;
+  for (let page = 1; page <= pages; page++) {
+    const result = await pteroFetch<{ data: Record<string, unknown>[]; meta?: { pagination?: { total_pages: number } } }>(
+      `/api/client?include=egg&per_page=100&page=${page}`,
+    );
+    if (!Array.isArray(result.data)) return null;
+    if (page === 1) pages = result.meta?.pagination?.total_pages ?? 1;
+    if (result.data.length === 0) break;
+    for (const entry of result.data) {
+      const attrs = (entry.attributes ?? entry) as Record<string, unknown>;
+      const id = attrs.identifier ?? attrs.uuid;
+      if (typeof id === 'string') servers.set(id, entry);
+    }
+  }
+  const resourcesById: Record<string, PteroResources> = {};
+  if (withResources) {
+    const ids = servers.keys();
+    await Promise.all(Array.from({ length: Math.min(8, servers.size) }, async () => {
+      for (const id of ids) {
+        try { resourcesById[id] = await getServerResources(id); } catch { /* This server's measurements are unavailable. */ }
+      }
+    }));
+  }
+  return { entries: [...servers.values()], resourcesById };
 }
 
 export async function getWebsocketToken(id: string): Promise<{ token: string; socket: string }> {

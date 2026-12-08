@@ -121,6 +121,8 @@ const STATUS_STYLE: Record<ServerStatus, { dot: string; badge: string; label: st
     badge: 'text-sky-300 bg-sky-500/15 border-sky-500/30',
     label: 'Installing',
   },
+  stopping: { dot: 'bg-amber-400', badge: 'text-amber-300 border-amber-500/30', label: 'Stopping' },
+  unknown: { dot: 'bg-zinc-400', badge: 'text-zinc-300 border-zinc-500/30', label: 'Status unavailable' },
   offline: {
     dot: 'bg-rose-400',
     badge: 'text-rose-300 bg-rose-500/15 border-rose-500/30',
@@ -165,12 +167,10 @@ const RingGauge: React.FC<{ label: string; percent: number; sub: string; color: 
   );
 };
 
-const SparklineSvg: React.FC<{ value: number; color: string }> = ({ value, color }) => {
-  const pts = [0.62, 0.78, 0.71, 0.9, 0.84, 1.0].map((m, i) => {
-    const x = i * 18;
-    const y = Math.max(3, 26 - Math.min(22, (value * m) / 4.2));
-    return `${x},${y}`;
-  });
+const SparklineSvg: React.FC<{ values: number[]; color: string }> = ({ values, color }) => {
+  if (values.length < 2) return <span className="text-xs text-seprator-muted">Waiting for samples</span>;
+  const peak = Math.max(1, ...values);
+  const pts = values.map((value, index) => `${index * 90 / (values.length - 1)},${26 - 23 * value / peak}`);
   return (
     <svg width="90" height="28" viewBox="0 0 90 28" className="overflow-visible" aria-hidden="true">
       <polyline
@@ -262,7 +262,7 @@ export const ServerCard: React.FC<ServerCardProps> = ({
         }}
         className="flex w-full items-center justify-between rounded-lg border border-seprator-border bg-seprator-surface/60 px-3 py-1.5 text-left transition-colors hover:border-seprator-primary/60"
       >
-        <span className="truncate font-mono text-xs tabular-nums text-seprator-text">{addr}</span>
+        <span className="seprator-private truncate font-mono text-xs tabular-nums text-seprator-text">{addr}</span>
         <span className="flex shrink-0 items-center gap-1 font-mono text-[10px] text-seprator-cyan">
           {copied ? (
             <>
@@ -279,6 +279,7 @@ export const ServerCard: React.FC<ServerCardProps> = ({
 
   const renderMetrics = () => {
     if (!config.showMetrics) return null;
+    if (s.metricsAvailable === false) return <span className="text-xs text-seprator-muted">Metrics unavailable</span>;
     const includeCpu = config.showCpu !== false;
     const includeMem = config.showMemory !== false;
     const includeDisk = config.showDisk !== false;
@@ -597,7 +598,7 @@ export const ServerCard: React.FC<ServerCardProps> = ({
           </span>
         ) : (
           <span>
-            {s.status === 'running' ? 'Online' : s.status === 'starting' ? 'Starting' : 'Offline'}
+            {st.label}
           </span>
         ))}
       {showManageBtn && (
@@ -664,7 +665,7 @@ export const ServerCard: React.FC<ServerCardProps> = ({
                 }}
                 className="mt-0.5 flex items-center gap-1.5 font-mono text-xs text-seprator-muted hover:text-seprator-cyan"
               >
-                <span>{addr}</span>
+                <span className="seprator-private">{addr}</span>
                 {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
               </button>
             )}
@@ -672,7 +673,8 @@ export const ServerCard: React.FC<ServerCardProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-3 font-mono text-xs tabular-nums text-seprator-muted">
-          {config.showMetrics &&
+          {config.showMetrics && s.metricsAvailable === false && <span>Metrics unavailable</span>}
+          {config.showMetrics && s.metricsAvailable !== false &&
             (config.metricFormat === 'rings' ? (
               <div className="flex items-center gap-2">
                 {config.showCpu !== false && (
@@ -806,7 +808,8 @@ export const ServerCard: React.FC<ServerCardProps> = ({
         {renderAddress()}
         <div className="flex items-center justify-between font-mono text-xs tabular-nums text-seprator-muted">
           {config.showEggNode ? <span>{s.egg}</span> : <span />}
-          {config.showMetrics && (
+          {config.showMetrics && s.metricsAvailable === false && <span>Metrics unavailable</span>}
+          {config.showMetrics && s.metricsAvailable !== false && (
             <span>
               {s.cpuPercent}% CPU • {(s.memoryMb / 1024).toFixed(1)}G RAM
             </span>
@@ -841,11 +844,11 @@ export const ServerCard: React.FC<ServerCardProps> = ({
         <div className="grid grid-cols-2 gap-2 rounded-lg border border-seprator-border bg-seprator-surface/50 p-2.5">
           <div>
             <div className="text-[10px] text-seprator-muted">CPU Trend</div>
-            <SparklineSvg value={s.cpuPercent} color="var(--seprator-primary)" />
+            <SparklineSvg values={(s.history ?? []).map((point) => point.cpu)} color="var(--seprator-primary)" />
           </div>
           <div>
             <div className="text-[10px] text-seprator-muted">Memory Trend</div>
-            <SparklineSvg value={memPct} color="var(--seprator-accent-cyan)" />
+            <SparklineSvg values={(s.history ?? []).map((point) => point.memory)} color="var(--seprator-accent-cyan)" />
           </div>
         </div>
 
@@ -884,12 +887,12 @@ export const ServerCard: React.FC<ServerCardProps> = ({
 
         <div className="rounded-lg border border-seprator-border bg-black/60 p-2.5 font-mono text-[10px] leading-relaxed text-zinc-300">
           <div className="mb-1 flex items-center gap-1.5 text-seprator-subtle">
-            <Terminal className="h-3 w-3 text-seprator-cyan" /> console.log
+            <Terminal className="h-3 w-3 text-seprator-cyan" /> Panel details
           </div>
-          <div className="truncate">[container] Mounted {s.egg} on {s.node}</div>
-          <div className="truncate text-seprator-cyan">[network] Bound {addr}</div>
+          <div className="truncate">Egg {s.egg} · Node {s.node}</div>
+          <div className="truncate text-seprator-cyan">Allocation <span className="seprator-private" tabIndex={0}>{addr}</span></div>
           <div className="truncate">
-            [status] {s.status === 'running' ? 'Ready — accepting connections' : `State: ${st.label}`}
+            Status {st.label}
           </div>
         </div>
 

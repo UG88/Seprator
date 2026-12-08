@@ -54,6 +54,7 @@ export const ThemeEditorPage: React.FC = () => {
     deleteCustomTheme,
     importThemeJson,
     resetTheme,
+    privacyBlur, setPrivacyBlur,
     noBlur,
     setNoBlur,
     animationsOff,
@@ -593,7 +594,16 @@ export const ThemeEditorPage: React.FC = () => {
                 onChange={(e) => setNoBlur(e.target.checked)}
                 className="seprator-checkbox"
               />
-              Disable Blur
+              Disable background blur
+            </label>
+            <label className="flex cursor-pointer items-center gap-2 text-seprator-text">
+              <input
+                type="checkbox"
+                checked={privacyBlur}
+                onChange={(e) => setPrivacyBlur(e.target.checked)}
+                className="seprator-checkbox"
+              />
+              Blur confidential server details
             </label>
             <label className="flex cursor-pointer items-center gap-2 text-seprator-text">
               <input

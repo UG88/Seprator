@@ -421,3 +421,12 @@ html.seprator-animations-off *::after {
   color: var(--seprator-text-primary) !important;
   background: var(--seprator-surface);
 }
+
+.seprator-privacy-blur .seprator-private {
+  filter: blur(6px);
+  user-select: none;
+}
+.seprator-privacy-blur .seprator-private:is(:focus, :hover),
+.seprator-privacy-blur button:focus-visible .seprator-private {
+  filter: none;
+}

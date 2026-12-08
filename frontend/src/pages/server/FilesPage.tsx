@@ -22,6 +22,7 @@ import {
   Save,
   Search,
   Shield,
+  Star,
   Trash2,
   Undo2,
   Upload,
@@ -47,6 +48,7 @@ import {
 } from '../../api/pterodactyl';
 import { ConfirmModal } from '../../components/ConfirmModal';
 import { ServerShell } from '../../components/ServerShell';
+import { useServerAddons } from '../../context/AddonsContext';
 
 const BINARY_EXTENSIONS = new Set([
   'jar', 'zip', 'tar', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar',
@@ -57,6 +59,7 @@ const BINARY_EXTENSIONS = new Set([
 ]);
 
 const DRAG_MIME = 'application/x-seprator-files';
+type RecycleEntry = { id: string; name: string; originalPath: string; trashPath: string; deletedAt: string };
 
 function normalizeDir(path: string): string {
   const cleaned = path.replace(/\/+/g, '/').replace(/\/+$/, '');
@@ -161,6 +164,9 @@ export const FilesPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [recycleOpen, setRecycleOpen] = useState(false);
+  const [recycleSyncing, setRecycleSyncing] = useState(false);
+  const [recycleNotice, setRecycleNotice] = useState('');
 
   // Toolbar creation modal
   const [createMode, setCreateMode] = useState<'folder' | 'file' | null>(null);
@@ -171,6 +177,40 @@ export const FilesPage: React.FC = () => {
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const uploadInputRef = useRef<HTMLInputElement>(null);
+  const folderUploadInputRef = useRef<HTMLInputElement>(null);
+  const { enabled: addonEnabled, loading: addonsLoading, config: addonConfig, saveConfig: saveAddonConfig } = useServerAddons(id);
+  const quickConfig = addonConfig('quick-file-access');
+  const quickPaths = Array.isArray(quickConfig.paths) ? [...new Set(quickConfig.paths.filter((path): path is string => typeof path === 'string' && path.startsWith('/') && !path.split('/').some((part) => part === '.' || part === '..') && !/[\u0000-\u001f]/.test(path)))].slice(-30) : [];
+  const recycleConfig = addonConfig('recycle-bin');
+  const recycleEntries = Array.isArray(recycleConfig.entries) ? recycleConfig.entries.filter((item): item is RecycleEntry => Boolean(item && typeof item === 'object' && typeof (item as RecycleEntry).id === 'string' && typeof (item as RecycleEntry).trashPath === 'string')) : [];
+
+  const toggleQuickPath = async (path: string) => {
+    const next = quickPaths.includes(path) ? quickPaths.filter((item) => item !== path) : [...quickPaths, path].slice(-30);
+    if (!(await saveAddonConfig('quick-file-access', { ...quickConfig, paths: next }))) {
+      setError('Could not save this server’s Quick File Access bookmarks.');
+    }
+  };
+
+  const openQuickPath = async (path: string) => {
+    if (!path.startsWith('/') || path.split('/').some((part) => part === '.' || part === '..')) { setError('This bookmark contains an invalid server path.'); return; }
+    setError(null);
+    try {
+      const parent = parentDir(path);
+      const name = path.slice(path.lastIndexOf('/') + 1);
+      const parentItems = await listFiles(id, parent);
+      const item = parentItems.find((entry) => entry.name === name);
+      if (item?.is_file) await openEditor(path);
+      else if (item && !item.is_file) setDirectory(path);
+      else throw new Error('The bookmarked file or folder no longer exists.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not open this bookmarked path.');
+    }
+  };
+
+  useEffect(() => {
+    const input = folderUploadInputRef.current as (HTMLInputElement & { webkitdirectory?: boolean; directory?: boolean }) | null;
+    if (input) { input.webkitdirectory = true; input.directory = true; }
+  }, []);
 
   // Row modals (rename/move & chmod)
   const [renameTarget, setRenameTarget] = useState<string | null>(null);
@@ -377,24 +417,62 @@ export const FilesPage: React.FC = () => {
     }
   };
 
-  const handleUploadFiles = async (fileList: FileList | null) => {
+  const handleUploadFiles = async (fileList: FileList | null, preserveFolderTree = false) => {
     if (!fileList || fileList.length === 0) return;
     setUploading(true);
     setError(null);
     try {
-      const baseUrl = await getUploadUrl(id);
-      const sep = baseUrl.includes('?') ? '&' : '?';
-      const uploadTarget = `${baseUrl}${sep}directory=${encodeURIComponent(directory)}`;
-      const form = new FormData();
-      Array.from(fileList).forEach((f) => form.append('files', f));
-      const res = await fetch(uploadTarget, { method: 'POST', body: form });
-      if (!res.ok) throw new Error(`Upload failed (HTTP ${res.status})`);
+      const files = Array.from(fileList);
+      if (!preserveFolderTree) {
+        const baseUrl = await getUploadUrl(id);
+        const sep = baseUrl.includes('?') ? '&' : '?';
+        const form = new FormData();
+        files.forEach((file) => form.append('files', file));
+        const res = await fetch(`${baseUrl}${sep}directory=${encodeURIComponent(directory)}`, { method: 'POST', body: form });
+        if (!res.ok) throw new Error(`Upload failed (HTTP ${res.status})`);
+      } else {
+        const relativePaths = files.map((file) => (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name);
+        const safeSegments = relativePaths.map((path) => path.split('/').filter(Boolean));
+        if (safeSegments.some((parts) => parts.length < 2 || parts.some((part) => part === '.' || part === '..' || part.includes('\\')))) {
+          throw new Error('The selected folder contains an invalid relative file path.');
+        }
+        const folders = new Set<string>();
+        for (const parts of safeSegments) {
+          for (let depth = 1; depth < parts.length; depth++) folders.add(joinPath(directory, parts.slice(0, depth).join('/')));
+        }
+        const orderedFolders = [...folders].sort((a, b) => a.split('/').length - b.split('/').length);
+        const existingDirs = new Set<string>();
+        for (const folderPath of orderedFolders) {
+          const parent = folderPath.slice(0, folderPath.lastIndexOf('/')) || '/';
+          const name = folderPath.slice(folderPath.lastIndexOf('/') + 1);
+          if (!existingDirs.has(folderPath)) {
+            const entries = await listFiles(id, parent);
+            const exists = entries.some((entry) => !entry.is_file && entry.name === name);
+            if (!exists) await createDirectory(id, parent, name);
+            existingDirs.add(folderPath);
+          }
+        }
+        const grouped = new Map<string, File[]>();
+        files.forEach((file, index) => {
+          const parent = joinPath(directory, safeSegments[index].slice(0, -1).join('/'));
+          grouped.set(parent, [...(grouped.get(parent) ?? []), file]);
+        });
+        for (const [targetDirectory, group] of grouped) {
+          const baseUrl = await getUploadUrl(id);
+          const sep = baseUrl.includes('?') ? '&' : '?';
+          const form = new FormData();
+          group.forEach((file) => form.append('files', file));
+          const res = await fetch(`${baseUrl}${sep}directory=${encodeURIComponent(targetDirectory)}`, { method: 'POST', body: form });
+          if (!res.ok) throw new Error(`Folder upload failed for ${targetDirectory} (HTTP ${res.status})`);
+        }
+      }
       await loadDirectory(directory);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to upload files');
     } finally {
       setUploading(false);
       if (uploadInputRef.current) uploadInputRef.current.value = '';
+      if (folderUploadInputRef.current) folderUploadInputRef.current.value = '';
     }
   };
 
@@ -502,16 +580,29 @@ export const FilesPage: React.FC = () => {
       setMoving(true);
       setError(null);
       try {
-        await Promise.all(
-          names.map((name) =>
-            renameFile(
-              id,
-              '/',
-              stripLeadingSlash(joinPath(src, name)),
-              stripLeadingSlash(joinPath(dst, name))
-            )
-          )
-        );
+        const destinationItems = await listFiles(id, dst);
+        const destinationNames = new Set(destinationItems.map((item) => item.name));
+        const collisions = names.filter((name) => destinationNames.has(name));
+        if (collisions.length) throw new Error(`Destination already contains: ${collisions.slice(0, 5).join(', ')}${collisions.length > 5 ? ', …' : ''}. Nothing was moved.`);
+
+        const moved: string[] = [];
+        try {
+          for (const name of names) {
+            await renameFile(id, '/', stripLeadingSlash(joinPath(src, name)), stripLeadingSlash(joinPath(dst, name)));
+            moved.push(name);
+          }
+        } catch (moveError) {
+          const rollbackFailures: string[] = [];
+          for (const name of moved.reverse()) {
+            try { await renameFile(id, '/', stripLeadingSlash(joinPath(dst, name)), stripLeadingSlash(joinPath(src, name))); }
+            catch { rollbackFailures.push(name); }
+          }
+          const originalMessage = moveError instanceof Error ? moveError.message : 'Panel rejected a move.';
+          const rollbackMessage = rollbackFailures.length
+            ? ` Rollback also failed for: ${rollbackFailures.join(', ')}; those items may remain in the destination.`
+            : moved.length ? ' Earlier moves were rolled back.' : '';
+          throw new Error(`${originalMessage}${rollbackMessage}`);
+        }
         setMoveTargets([]);
         await loadDirectory(directory);
       } catch (err) {
@@ -572,7 +663,43 @@ export const FilesPage: React.FC = () => {
     setDeleting(true);
     setError(null);
     try {
-      await deleteFiles(id, directory, deleteTargets);
+      if (addonEnabled('recycle-bin')) {
+        const existing = await listFiles(id, '/');
+        const stamp = Date.now();
+        const operationId = typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : String(stamp);
+        const additions: RecycleEntry[] = deleteTargets.map((name, index) => {
+          const originalPath = joinPath(directory, name);
+          const trashPath = joinPath('/.seprator-recycle-bin', `${operationId}-${index}-${name}`);
+          return { id: `${operationId}-${index}`, name, originalPath, trashPath, deletedAt: new Date().toISOString() };
+        });
+        const allEntries = [...recycleEntries, ...additions];
+        if (new TextEncoder().encode(JSON.stringify({ ...recycleConfig, entries: allEntries })).length > 60_000) {
+          throw new Error('The recycle bin index is nearing its storage limit. Restore or permanently delete older entries before recycling more files.');
+        }
+        if (!existing.some((item) => !item.is_file && item.name === '.seprator-recycle-bin')) {
+          await createDirectory(id, '/', '.seprator-recycle-bin');
+        }
+        if (!(await saveAddonConfig('recycle-bin', { ...recycleConfig, entries: allEntries }))) {
+          throw new Error('Could not save the recycle bin index; no files were moved.');
+        }
+        const moved: RecycleEntry[] = [];
+        try {
+          for (const item of additions) {
+            await renameFile(id, '/', stripLeadingSlash(item.originalPath), stripLeadingSlash(item.trashPath));
+            moved.push(item);
+          }
+        } catch (moveError) {
+          const recoveryFailed: RecycleEntry[] = [];
+          for (const item of moved.reverse()) {
+            try { await renameFile(id, '/', stripLeadingSlash(item.trashPath), stripLeadingSlash(item.originalPath)); }
+            catch { recoveryFailed.push(item); }
+          }
+          await saveAddonConfig('recycle-bin', { ...recycleConfig, entries: [...recycleEntries, ...recoveryFailed] });
+          throw moveError;
+        }
+      } else {
+        await deleteFiles(id, directory, deleteTargets);
+      }
       setDeleteTargets([]);
       await loadDirectory(directory);
     } catch (err) {
@@ -580,6 +707,46 @@ export const FilesPage: React.FC = () => {
     } finally {
       setDeleting(false);
     }
+  };
+
+  const restoreRecycleEntry = async (entry: RecycleEntry) => {
+    setActionBusy(true); setError(null);
+    try {
+      await renameFile(id, '/', stripLeadingSlash(entry.trashPath), stripLeadingSlash(entry.originalPath));
+      const next = recycleEntries.filter((item) => item.id !== entry.id);
+      if (!(await saveAddonConfig('recycle-bin', { ...recycleConfig, entries: next }))) throw new Error('File restored, but the recycle bin index could not be updated. Refresh to sync it.');
+      await loadDirectory(directory);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Could not restore this item.'); }
+    finally { setActionBusy(false); }
+  };
+
+  const purgeRecycleEntry = async (entry: RecycleEntry) => {
+    setActionBusy(true); setError(null);
+    try {
+      const parent = parentDir(entry.trashPath);
+      await deleteFiles(id, parent, [entry.trashPath.split('/').pop() || entry.name]);
+      const next = recycleEntries.filter((item) => item.id !== entry.id);
+      if (!(await saveAddonConfig('recycle-bin', { ...recycleConfig, entries: next }))) throw new Error('File permanently deleted, but the recycle bin index could not be updated.');
+    } catch (err) { setError(err instanceof Error ? err.message : 'Could not permanently delete this item.'); }
+    finally { setActionBusy(false); }
+  };
+
+  const syncRecycleBin = async () => {
+    setRecycleSyncing(true); setError(null); setRecycleNotice('');
+    try {
+      const actual = await listFiles(id, '/.seprator-recycle-bin');
+      const actualNames = new Set(actual.map((item) => item.name));
+      const tracked = new Set(recycleEntries.map((entry) => entry.trashPath.split('/').pop() || entry.name));
+      const validEntries = recycleEntries.filter((entry) => normalizeDir(parentDir(entry.trashPath)) === '/.seprator-recycle-bin' && actualNames.has(entry.trashPath.split('/').pop() || entry.name));
+      const missing = recycleEntries.length - validEntries.length;
+      const orphaned = actual.filter((item) => !tracked.has(item.name)).length;
+      if (missing > 0 && !(await saveAddonConfig('recycle-bin', { ...recycleConfig, entries: validEntries }))) {
+        throw new Error('Found missing recycle-bin records, but the corrected index could not be saved. No server files were changed.');
+      }
+      setRecycleNotice(`${validEntries.length} tracked item(s) found${missing ? ` · removed ${missing} stale record(s)` : ''}${orphaned ? ` · ${orphaned} unindexed item(s) left untouched` : ''}.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not sync the recycle bin with server files.');
+    } finally { setRecycleSyncing(false); }
   };
 
   const updateEditorFontSize = (delta: number) => {
@@ -709,6 +876,13 @@ export const FilesPage: React.FC = () => {
                   className="hidden"
                   onChange={(e) => handleUploadFiles(e.target.files)}
                 />
+                <input
+                  ref={folderUploadInputRef}
+                  type="file"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => handleUploadFiles(e.target.files, true)}
+                />
                 <button
                   type="button"
                   disabled={uploading}
@@ -718,6 +892,22 @@ export const FilesPage: React.FC = () => {
                   <Upload className="h-3.5 w-3.5 text-emerald-400" />
                   <span>{uploading ? 'Uploading...' : 'Upload'}</span>
                 </button>
+                {addonEnabled('direct-folder-upload') && (
+                  <button
+                    type="button"
+                    disabled={uploading || addonsLoading}
+                    onClick={() => folderUploadInputRef.current?.click()}
+                    className="seprator-btn inline-flex items-center gap-1.5 rounded-lg border border-seprator-border bg-seprator-surface px-3 py-1.5 text-xs font-medium text-seprator-text hover:border-seprator-primary disabled:opacity-50"
+                  >
+                    <FolderPlus className="h-3.5 w-3.5 text-seprator-cyan" />
+                    <span>Upload Folder</span>
+                  </button>
+                )}
+                {addonEnabled('recycle-bin') && (
+                  <button type="button" onClick={() => setRecycleOpen(true)} className="seprator-btn inline-flex items-center gap-1.5 rounded-lg border border-seprator-border bg-seprator-surface px-3 py-1.5 text-xs font-medium text-seprator-text hover:border-seprator-primary">
+                    <Archive className="h-3.5 w-3.5 text-amber-300" /><span>Recycle Bin ({recycleEntries.length})</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => loadDirectory(directory)}
@@ -745,6 +935,16 @@ export const FilesPage: React.FC = () => {
             <div className="seprator-glass border-red-500/40 bg-red-500/10 p-3 text-xs text-red-300">
               {error}
             </div>
+          )}
+
+          {addonEnabled('quick-file-access') && quickPaths.length > 0 && (
+            <section aria-label="Quick file access" className="seprator-glass flex flex-wrap items-center gap-2 p-3">
+              <span className="mr-1 text-[10px] font-semibold uppercase tracking-wide text-seprator-subtle">Pinned</span>
+              {quickPaths.map((path) => <span key={path} className="inline-flex max-w-72 items-center rounded-full border border-seprator-border bg-seprator-surface">
+                <button type="button" onClick={() => void openQuickPath(path)} className="max-w-60 truncate px-2.5 py-1 text-left text-[10px] text-seprator-text hover:text-seprator-primary" title={path}>{path}</button>
+                <button type="button" onClick={() => void toggleQuickPath(path)} className="rounded-r-full p-1.5 text-seprator-muted hover:text-rose-400" title={`Unpin ${path}`} aria-label={`Unpin ${path}`}><X className="h-3 w-3" /></button>
+              </span>)}
+            </section>
           )}
 
           {/* File Table */}
@@ -894,6 +1094,18 @@ export const FilesPage: React.FC = () => {
                         </span>
 
                         <div className="flex w-40 items-center justify-end gap-0.5 opacity-70 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                          {addonEnabled('quick-file-access') && (
+                            <button
+                              type="button"
+                              disabled={addonsLoading}
+                              onClick={() => void toggleQuickPath(joinPath(directory, item.name))}
+                              title={quickPaths.includes(joinPath(directory, item.name)) ? 'Unpin quick access' : 'Pin quick access'}
+                              aria-label={`${quickPaths.includes(joinPath(directory, item.name)) ? 'Unpin' : 'Pin'} ${item.name}`}
+                              className={`rounded p-1 hover:bg-seprator-surface ${quickPaths.includes(joinPath(directory, item.name)) ? 'text-amber-300' : 'text-seprator-muted hover:text-seprator-text'}`}
+                            >
+                              <Star className="h-3.5 w-3.5" fill={quickPaths.includes(joinPath(directory, item.name)) ? 'currentColor' : 'none'} />
+                            </button>
+                          )}
                           {item.is_file && !binary && (
                             <button
                               type="button"
@@ -1601,15 +1813,25 @@ export const FilesPage: React.FC = () => {
               document.body
             )}
 
+          {recycleOpen && addonEnabled('recycle-bin') && createPortal(
+            <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+              <section role="dialog" aria-modal="true" aria-labelledby="recycle-bin-title" className="seprator-glass w-full max-w-2xl space-y-4 p-5">
+                <header className="flex items-center justify-between gap-3"><div><h2 id="recycle-bin-title" className="text-lg font-semibold text-seprator-text">Server Recycle Bin</h2><p className="text-xs text-seprator-muted">Deleted files are moved within this server and can be restored or permanently removed.</p></div><div className="flex gap-2"><button type="button" disabled={recycleSyncing || actionBusy} onClick={() => void syncRecycleBin()} className="rounded border border-seprator-border px-3 py-1.5 text-xs text-seprator-text disabled:opacity-50">{recycleSyncing ? 'Syncing…' : 'Sync with server'}</button><button type="button" onClick={() => setRecycleOpen(false)} className="rounded border border-seprator-border px-3 py-1.5 text-xs text-seprator-muted">Close</button></div></header>
+                {recycleNotice && <p role="status" className="rounded border border-seprator-border p-2 text-xs text-seprator-muted">{recycleNotice}</p>}
+                {recycleEntries.length === 0 ? <p className="rounded-lg border border-seprator-border p-4 text-sm text-seprator-muted">The recycle bin is empty.</p> : <div className="max-h-[55vh] space-y-2 overflow-y-auto">{[...recycleEntries].reverse().map((entry) => <div key={entry.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-seprator-border bg-seprator-surface/50 p-3"><div className="min-w-0"><div className="truncate text-sm font-medium text-seprator-text">{entry.name}</div><div className="truncate font-mono text-[10px] text-seprator-muted">{entry.originalPath} · {new Date(entry.deletedAt).toLocaleString()}</div></div><div className="flex gap-2"><button type="button" disabled={actionBusy} onClick={() => void restoreRecycleEntry(entry)} className="rounded border border-seprator-border px-2.5 py-1.5 text-xs text-seprator-text disabled:opacity-50">Restore</button><button type="button" disabled={actionBusy} onClick={() => void purgeRecycleEntry(entry)} className="rounded border border-rose-500/30 px-2.5 py-1.5 text-xs text-rose-300 disabled:opacity-50">Delete forever</button></div></div>)}</div>}
+              </section>
+            </div>, document.body
+          )}
+
           <ConfirmModal
             open={deleteTargets.length > 0}
-            title={deleteTargets.length > 1 ? `Delete ${deleteTargets.length} Items` : 'Delete Item'}
+            title={addonEnabled('recycle-bin') ? 'Move to Recycle Bin' : deleteTargets.length > 1 ? `Delete ${deleteTargets.length} Items` : 'Delete Item'}
             description={
-              deleteTargets.length > 1
+              addonEnabled('recycle-bin') ? 'Selected items will be moved into this server’s Recycle Bin and can be restored later.' : deleteTargets.length > 1
                 ? `Are you sure you want to delete ${deleteTargets.length} selected items? This action cannot be undone.`
                 : `Are you sure you want to delete "${deleteTargets[0] ?? ''}"? This action cannot be undone.`
             }
-            confirmLabel="Delete"
+            confirmLabel={addonEnabled('recycle-bin') ? 'Recycle' : 'Delete'}
             variant="danger"
             loading={deleting}
             onConfirm={handleConfirmDelete}

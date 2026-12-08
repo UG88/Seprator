@@ -16,10 +16,13 @@ import {
   Terminal,
   Users,
   Clock,
+  Puzzle,
 } from 'lucide-react';
 import { PteroServer, getServer } from '../api/pterodactyl';
 import { useSepratorTheme } from '../context/ThemeContext';
 import { BrandLogo } from './BrandLogo';
+import { NotificationCenterButton } from './NotificationCenterButton';
+import { useAddons, useServerAddons } from '../context/AddonsContext';
 
 interface ServerShellProps {
   sectionTitle: string;
@@ -29,6 +32,8 @@ interface ServerShellProps {
 export const ServerShell: React.FC<ServerShellProps> = ({ sectionTitle, children }) => {
   const { id = '' } = useParams<{ id: string }>();
   const { tokens, siteName, logoUrl } = useSepratorTheme();
+  const { addons } = useAddons();
+  const serverAddons = useServerAddons(id);
   const [server, setServer] = useState<PteroServer | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -58,6 +63,7 @@ export const ServerShell: React.FC<ServerShellProps> = ({ sectionTitle, children
   }> = [
     { to: `/server/${id}`, label: 'Console', icon: Terminal, end: true, group: 'GENERAL' },
     { to: `/server/${id}/activity`, label: 'Activity', icon: Activity, group: 'GENERAL' },
+    { to: `/server/${id}/addons`, label: 'Addons', icon: Puzzle, group: 'GENERAL' },
     { to: `/server/${id}/files`, label: 'Files', icon: FolderOpen, group: 'MANAGEMENT' },
     { to: `/server/${id}/databases`, label: 'Databases', icon: Database, group: 'MANAGEMENT' },
     { to: `/server/${id}/schedules`, label: 'Schedules', icon: Clock, group: 'MANAGEMENT' },
@@ -67,6 +73,9 @@ export const ServerShell: React.FC<ServerShellProps> = ({ sectionTitle, children
     { to: `/server/${id}/startup`, label: 'Startup', icon: PlayCircle, group: 'CONFIGURATION' },
     { to: `/server/${id}/settings`, label: 'Settings', icon: Settings, group: 'SYSTEM' },
   ];
+  const databaseAddonEnabled = addons.some((addon) => addon.id === 'database-manager' && addon.enabled)
+    && serverAddons.enabled('database-manager');
+  const visibleNavItems = databaseAddonEnabled ? navItems : navItems.filter((item) => !item.to.endsWith('/databases'));
 
   const navPreset = tokens.navPreset ?? 'grouped-dropdown';
   const isTopbar = tokens.serverPageLayout === 'topbar' || navPreset === 'top-nav';
@@ -124,6 +133,7 @@ export const ServerShell: React.FC<ServerShellProps> = ({ sectionTitle, children
           >
             <ArrowLeft className="h-3 w-3" /> Back to Dashboard
           </NavLink>
+          <NotificationCenterButton />
         </div>
 
         {!isTopbar && (
@@ -160,7 +170,7 @@ export const ServerShell: React.FC<ServerShellProps> = ({ sectionTitle, children
                   />
                 </button>
                 {openGroups[group] &&
-                  navItems
+                  visibleNavItems
                     .filter((item) => item.group === group)
                     .map(({ to, label, icon: Icon, end }) => (
                       <NavLink
@@ -182,7 +192,7 @@ export const ServerShell: React.FC<ServerShellProps> = ({ sectionTitle, children
               </div>
             ))
           ) : null}
-          {navItems.map(({ to, label, icon: Icon, end }) => (
+          {visibleNavItems.map(({ to, label, icon: Icon, end }) => (
             <NavLink
               key={to}
               to={to}

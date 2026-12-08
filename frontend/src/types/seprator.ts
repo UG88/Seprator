@@ -1,6 +1,6 @@
 export type ServerViewMode = 'grid' | 'list' | 'compact';
 
-export type ServerStatus = 'running' | 'starting' | 'offline' | 'installing';
+export type ServerStatus = 'running' | 'starting' | 'offline' | 'installing' | 'stopping' | 'unknown';
 
 export type LayoutMode = 'floating-rail' | 'docked-sidebar' | 'top-nav';
 
@@ -42,6 +42,8 @@ export interface ServerItem {
   nest: string;
   bannerGradient: string;
   status: ServerStatus;
+  metricsAvailable?: boolean;
+  history?: Array<{ cpu: number; memory: number }>;
   cpuPercent: number;
   cpuLimit: number;
   memoryMb: number;
@@ -133,6 +135,9 @@ export interface AddonEntry {
   v1Compat: boolean;
   v2Compat: boolean;
   enabled: boolean;
+  config?: Record<string, unknown>;
+  game_targets?: string[];
+  egg_targets?: string[];
 }
 
 export interface WorkspaceWidget {

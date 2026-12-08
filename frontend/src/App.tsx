@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { ThemeProvider } from './context/ThemeContext';
 import { AddonsProvider } from './context/AddonsContext';
 import { ServerCardProvider } from './context/ServerCardContext';
+import { NotificationsProvider } from './context/NotificationsContext';
 import { WallpaperLayer } from './components/WallpaperLayer';
 import { NavigationShell } from './components/NavigationShell';
 import { CommandPalette } from './components/CommandPalette';
@@ -26,6 +27,40 @@ import { NetworkPage } from './pages/server/NetworkPage';
 import { StartupPage } from './pages/server/StartupPage';
 import { ServerSettingsPage } from './pages/server/ServerSettingsPage';
 import { ActivityPage } from './pages/server/ActivityPage';
+import { ServerAddonsPage } from './pages/server/ServerAddonsPage';
+import { useAddons } from './context/AddonsContext';
+import { assetPath } from './utils/paths';
+
+const PwaRuntime: React.FC = () => {
+  const { addons } = useAddons();
+  const enabled = addons.find((addon) => addon.id === 'pwa')?.enabled ?? false;
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    const base = new URL(assetPath(''), window.location.href);
+    const scriptUrl = new URL('seprator-sw.js', base).href;
+    let active = true;
+    if (enabled && window.isSecureContext) {
+      const manifestHref = assetPath('manifest.json');
+      let manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"][data-seprator-pwa]');
+      if (!manifestLink) {
+        manifestLink = document.createElement('link');
+        manifestLink.rel = 'manifest';
+        manifestLink.dataset.sepratorPwa = 'true';
+        document.head.appendChild(manifestLink);
+      }
+      manifestLink.href = manifestHref;
+      void navigator.serviceWorker.register(scriptUrl, { scope: base.pathname }).catch(() => {});
+    } else {
+      void navigator.serviceWorker.getRegistrations().then((registrations) => {
+        if (!active) return;
+        return Promise.all(registrations.filter((registration) => registration.active?.scriptURL === scriptUrl).map((registration) => registration.unregister()));
+      }).then(() => caches.delete('seprator-static-v1')).catch(() => {});
+      document.querySelector('link[rel="manifest"][data-seprator-pwa]')?.remove();
+    }
+    return () => { active = false; };
+  }, [enabled]);
+  return null;
+};
 import { APP_BASENAME } from './utils/paths';
 
 const AppShell: React.FC<{
@@ -82,6 +117,7 @@ const AppShell: React.FC<{
         <Route path="/server/:id/startup" element={<StartupPage />} />
         <Route path="/server/:id/settings" element={<ServerSettingsPage />} />
         <Route path="/server/:id/activity" element={<ActivityPage />} />
+        <Route path="/server/:id/addons" element={<ServerAddonsPage />} />
         <Route path="/server/:id/*" element={<ServerConsolePage />} />
       </Routes>
     );
@@ -124,8 +160,10 @@ export const App: React.FC = () => {
   return (
     <ThemeProvider>
       <AddonsProvider>
+        <NotificationsProvider>
         <ServerCardProvider>
           <BrowserRouter basename={APP_BASENAME}>
+            <PwaRuntime />
             <WallpaperLayer />
             <AppShell
               collapsed={collapsed}
@@ -135,6 +173,7 @@ export const App: React.FC = () => {
             <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
           </BrowserRouter>
         </ServerCardProvider>
+        </NotificationsProvider>
       </AddonsProvider>
     </ThemeProvider>
   );

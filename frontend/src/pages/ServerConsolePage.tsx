@@ -17,11 +17,14 @@ import {
 import { ServerShell } from '../components/ServerShell';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { useSepratorTheme } from '../context/ThemeContext';
+import { useNotifications } from '../context/NotificationsContext';
+import { useAddons, useServerAddons } from '../context/AddonsContext';
 import {
   PteroResources,
   PteroServer,
   getServerResources,
   getWebsocketToken,
+  pteroFetch,
   sendCommand,
   sendPowerSignal,
 } from '../api/pterodactyl';
@@ -248,12 +251,22 @@ function ansiToSpans(line: string): React.ReactNode {
 
 const ConsoleView: React.FC<{ server: PteroServer }> = ({ server }) => {
   const { tokens, setTokens } = useSepratorTheme();
+  const { notify } = useNotifications();
+  const { addons } = useAddons();
+  const serverAddons = useServerAddons(server.identifier);
   const [lines, setLines] = useState<string[]>([]);
   const [command, setCommand] = useState('');
   const [cmdHistory, setCmdHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState(-1);
   const [copiedAddr, setCopiedAddr] = useState(false);
   const [copiedLog, setCopiedLog] = useState(false);
+  const [shareDraft, setShareDraft] = useState('');
+  const [shareConfirmOpen, setShareConfirmOpen] = useState(false);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [shareExpiry, setShareExpiry] = useState(24);
+  const [shareUrl, setShareUrl] = useState('');
+  const [shareExpiresAt, setShareExpiresAt] = useState('');
+  const [shareError, setShareError] = useState('');
   const [confirmKillOpen, setConfirmKillOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [wsState, setWsState] = useState<'connecting' | 'connected' | 'disconnected'>('connecting');
@@ -261,13 +274,40 @@ const ConsoleView: React.FC<{ server: PteroServer }> = ({ server }) => {
   const [cpuHist, setCpuHist] = useState<number[]>([0, 0, 0, 0, 0, 0]);
   const [memHist, setMemHist] = useState<number[]>([0, 0, 0, 0, 0, 0]);
   const [netHist, setNetHist] = useState<number[]>([0, 0, 0, 0, 0, 0]);
+  const [networkRates, setNetworkRates] = useState({ rx: 0, tx: 0 });
 
   const wrapLines = tokens.consoleWrap;
   const fontSize = tokens.consoleFontSize;
 
   const wsRef = useRef<WebSocket | null>(null);
+  const previousNetwork = useRef<{ rx: number; tx: number; at: number } | null>(null);
+  const previousState = useRef<PteroResources['current_state'] | null>(null);
   const termContainerRef = useRef<HTMLDivElement>(null);
   const [autoScroll, setAutoScroll] = useState(true);
+  const networkStatisticsEnabled = addons.some((addon) => addon.id === 'network-statistics' && addon.enabled)
+    && serverAddons.enabled('network-statistics');
+
+  const recordNetworkSample = (rx: number, tx: number) => {
+    const at = Date.now();
+    const previous = previousNetwork.current;
+    let rxRate = 0;
+    let txRate = 0;
+    if (previous && at > previous.at && rx >= previous.rx && tx >= previous.tx) {
+      const elapsedSeconds = (at - previous.at) / 1000;
+      rxRate = (rx - previous.rx) / elapsedSeconds;
+      txRate = (tx - previous.tx) / elapsedSeconds;
+    }
+    previousNetwork.current = { rx, tx, at };
+    setNetworkRates({ rx: rxRate, tx: txRate });
+    setNetHist((history) => [...history.slice(-19), (rxRate + txRate) / 1024]);
+  };
+
+  const announceState = (next: PteroResources['current_state']) => {
+    const previous = previousState.current;
+    previousState.current = next;
+    if (!previous || previous === next || (next !== 'running' && next !== 'offline')) return;
+    notify({ title: `${server.name} is ${next}`, message: next === 'running' ? 'The panel reports that this server is now running.' : 'The panel reports that this server is offline.', href: `/server/${encodeURIComponent(server.identifier)}` });
+  };
 
   useEffect(() => {
     const el = termContainerRef.current;
@@ -282,10 +322,11 @@ const ConsoleView: React.FC<{ server: PteroServer }> = ({ server }) => {
     getServerResources(server.identifier)
       .then((r) => {
         if (!active) return;
+        previousState.current = r.current_state;
         setResources(r);
+        previousNetwork.current = { rx: r.resources.network_rx_bytes, tx: r.resources.network_tx_bytes, at: Date.now() };
         setCpuHist((h) => [...h.slice(-19), r.resources.cpu_absolute]);
         setMemHist((h) => [...h.slice(-19), r.resources.memory_bytes / 1048576]);
-        setNetHist((h) => [...h.slice(-19), (r.resources.network_rx_bytes + r.resources.network_tx_bytes) / 1024]);
       })
       .catch(() => {});
 
@@ -311,6 +352,7 @@ const ConsoleView: React.FC<{ server: PteroServer }> = ({ server }) => {
               setLines((prev) => [...prev.slice(-400), msg.args![0]]);
             } else if (msg.event === 'status' && msg.args?.[0]) {
               const st = msg.args[0] as PteroResources['current_state'];
+              announceState(st);
               setResources((prev) => (prev ? { ...prev, current_state: st } : prev));
             } else if (msg.event === 'stats' && msg.args?.[0]) {
               const st = JSON.parse(msg.args[0]) as {
@@ -321,6 +363,8 @@ const ConsoleView: React.FC<{ server: PteroServer }> = ({ server }) => {
                 network: { rx_bytes: number; tx_bytes: number };
                 uptime: number;
               };
+              recordNetworkSample(st.network?.rx_bytes ?? 0, st.network?.tx_bytes ?? 0);
+              announceState(st.state);
               setResources({
                 current_state: st.state,
                 is_suspended: false,
@@ -335,10 +379,6 @@ const ConsoleView: React.FC<{ server: PteroServer }> = ({ server }) => {
               });
               setCpuHist((h) => [...h.slice(-19), st.cpu_absolute]);
               setMemHist((h) => [...h.slice(-19), st.memory_bytes / 1048576]);
-              setNetHist((h) => [
-                ...h.slice(-19),
-                ((st.network?.rx_bytes ?? 0) + (st.network?.tx_bytes ?? 0)) / 1024,
-              ]);
             } else if (msg.event === 'token expiring' || msg.event === 'token expired') {
               getWebsocketToken(server.identifier)
                 .then((fresh) => ws.send(JSON.stringify({ event: 'auth', args: [fresh.token] })))
@@ -363,7 +403,7 @@ const ConsoleView: React.FC<{ server: PteroServer }> = ({ server }) => {
       wsRef.current?.close();
       wsRef.current = null;
     };
-  }, [server.identifier]);
+  }, [server.identifier, notify]);
 
   const primaryAlloc = server.allocations.find((a) => a.is_default) ?? server.allocations[0];
   const addr = primaryAlloc
@@ -404,6 +444,45 @@ const ConsoleView: React.FC<{ server: PteroServer }> = ({ server }) => {
     URL.revokeObjectURL(url);
   };
 
+  const canShareLog = addons.some((addon) => addon.id === 'console-log-upload' && addon.enabled)
+    && serverAddons.enabled('console-log-upload');
+  const handlePreviewLogShare = async () => {
+    setShareBusy(true);
+    setShareError('');
+    try {
+      const plain = stripAnsi(lines.join('\n')).replace(/\u00a7[0-9a-fklmnor]/gi, '');
+      const result = await pteroFetch<{ log: string }>(
+        `/api/seprator/servers/${encodeURIComponent(server.identifier)}/addons/console-log/preview`,
+        { method: 'POST', body: JSON.stringify({ log: plain }) },
+      );
+      setShareDraft(result.log);
+      setShareConfirmOpen(true);
+    } catch (error) {
+      setShareError(error instanceof Error ? error.message : 'Could not prepare the log preview.');
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
+  const handleCreateLogShare = async () => {
+    setShareBusy(true);
+    setShareError('');
+    try {
+      const result = await pteroFetch<{ url: string; expires_at: string }>(
+        `/api/seprator/servers/${encodeURIComponent(server.identifier)}/addons/console-log/share`,
+        { method: 'POST', body: JSON.stringify({ log: shareDraft, expires_in_hours: shareExpiry }) },
+      );
+      setShareUrl(new URL(result.url, window.location.origin).toString());
+      setShareExpiresAt(result.expires_at);
+      setShareConfirmOpen(false);
+      setShareDraft('');
+    } catch (error) {
+      setShareError(error instanceof Error ? error.message : 'Could not create the log share.');
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
   return (
     <div className="seprator-fade-up space-y-4">
       <ConfirmModal
@@ -418,6 +497,24 @@ const ConsoleView: React.FC<{ server: PteroServer }> = ({ server }) => {
         }}
         onCancel={() => setConfirmKillOpen(false)}
       />
+      <ConfirmModal
+        open={shareConfirmOpen}
+        title="Share a redacted console log?"
+        description={`Anyone with the link can read the text below. Remove any remaining confidential details before sharing. The link expires in ${shareExpiry} hour${shareExpiry === 1 ? '' : 's'}.`}
+        confirmLabel="Create share link"
+        variant="warning"
+        loading={shareBusy}
+        confirmDisabled={!shareDraft.trim()}
+        onConfirm={handleCreateLogShare}
+        onCancel={() => { setShareConfirmOpen(false); setShareDraft(''); setShareError(''); }}
+      >
+        <label className="mt-4 block text-xs text-seprator-text">
+          Log to share
+          <textarea value={shareDraft} disabled={shareBusy} onChange={(event) => setShareDraft(event.target.value)}
+            spellCheck={false} className="mt-2 block h-48 w-full rounded border border-seprator-border bg-seprator-surface p-2 font-mono text-xs" />
+        </label>
+        {shareError && <p role="alert" className="mt-2 text-xs text-rose-400">{shareError}</p>}
+      </ConfirmModal>
       <div className="seprator-glass flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
@@ -448,7 +545,7 @@ const ConsoleView: React.FC<{ server: PteroServer }> = ({ server }) => {
               }}
               className="inline-flex items-center gap-1.5 font-mono text-seprator-muted hover:text-seprator-cyan"
             >
-              <span>{addr}</span>
+              <span className="seprator-private">{addr}</span>
               {copiedAddr ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
             </button>
             <span className="font-mono text-[11px] text-seprator-subtle">WS: {wsState}</span>
@@ -591,12 +688,12 @@ const ConsoleView: React.FC<{ server: PteroServer }> = ({ server }) => {
             history={memHist}
             color="var(--seprator-accent-cyan)"
           />
-          <MetricGraph
-            title="Network I/O"
-            value={`↓${formatBytes(resources?.resources.network_rx_bytes ?? 0)} ↑${formatBytes(resources?.resources.network_tx_bytes ?? 0)}`}
+          {networkStatisticsEnabled && <MetricGraph
+            title="Network throughput · live"
+            value={`↓${formatBytes(networkRates.rx)}/s ↑${formatBytes(networkRates.tx)}/s`}
             history={netHist}
             color="#34d399"
-          />
+          />}
         </div>
       )}
 
@@ -659,7 +756,22 @@ const ConsoleView: React.FC<{ server: PteroServer }> = ({ server }) => {
             >
               <Download className="h-3 w-3" /> Log
             </button>
+            {canShareLog && <>
+              <select aria-label="Log share expiry" value={shareExpiry} onChange={(event) => setShareExpiry(Number(event.target.value))}
+                className="rounded border border-seprator-border bg-seprator-surface px-2 py-1 text-[11px] text-seprator-text">
+                <option value={1}>1 hour</option><option value={24}>24 hours</option><option value={168}>7 days</option>
+              </select>
+              <button type="button" disabled={lines.length === 0 || shareBusy} onClick={handlePreviewLogShare}
+                className="inline-flex items-center gap-1 rounded border border-seprator-border px-2 py-1 text-[11px] text-seprator-muted hover:text-seprator-text disabled:opacity-40">
+                {shareBusy ? 'Sharing…' : 'Share redacted log'}
+              </button>
+            </>}
           </div>
+          {shareUrl && <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+            <a href={shareUrl} target="_blank" rel="noreferrer" className="max-w-full truncate text-sky-400 underline">Expires {shareExpiresAt ? new Date(shareExpiresAt).toLocaleString() : 'according to server policy'} · {shareUrl}</a>
+            <button type="button" onClick={() => { void navigator.clipboard?.writeText(shareUrl); }} className="rounded border border-seprator-border px-2 py-1 text-seprator-muted hover:text-seprator-text">Copy link</button>
+          </div>}
+          {!shareConfirmOpen && shareError && <p role="alert" className="mt-2 text-[11px] text-rose-400">{shareError}</p>}
         </div>
 
         <div className="relative">
@@ -776,7 +888,7 @@ export const ServerConsolePage: React.FC = () => (
       if (error || !server) {
         return <div className="seprator-glass p-6 text-sm text-rose-400">{error || 'Server not found.'}</div>;
       }
-      return <ConsoleView server={server} />;
+      return <ConsoleView key={server.identifier} server={server} />;
     }}
   </ServerShell>
 );

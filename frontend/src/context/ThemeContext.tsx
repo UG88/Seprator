@@ -25,6 +25,8 @@ interface ThemeContextValue {
   deleteCustomTheme: (id: string) => void;
   importThemeJson: (raw: string) => { ok: boolean; error?: string };
   resetTheme: () => void;
+  privacyBlur: boolean;
+  setPrivacyBlur: (v: boolean) => void;
   noBlur: boolean;
   setNoBlur: (v: boolean) => void;
   animationsOff: boolean;
@@ -79,12 +81,20 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [activePresetId, setActivePresetId] = useState<string>(
     () => localStorage.getItem(PRESET_KEY) || 'seprator-obsidian'
   );
+  const [privacyBlur, setPrivacyBlur] = useState(() => localStorage.getItem('seprator:privacy-blur') === 'true');
+  useEffect(() => {
+    localStorage.setItem('seprator:privacy-blur', String(privacyBlur));
+    document.documentElement.classList.toggle('seprator-privacy-blur', privacyBlur);
+  }, [privacyBlur]);
   const [noBlur, setNoBlur] = useState<boolean>(() => localStorage.getItem('seprator:no-blur') === 'true');
   const [animationsOff, setAnimationsOff] = useState<boolean>(
     () => localStorage.getItem('seprator:animations-off') === 'true'
   );
   const [locale, setLocale] = useState<LocaleCode>(
-    () => (localStorage.getItem(LOCALE_KEY) as LocaleCode) || 'en'
+    () => {
+      const storedLocale = localStorage.getItem(LOCALE_KEY);
+      return SUPPORTED_LOCALES.some((item) => item.code === storedLocale) ? storedLocale as LocaleCode : 'en';
+    }
   );
   const [panelTarget, setPanelTarget] = useState<PanelTarget>(
     () => getSessionCache<PanelTarget>('seprator:cache:panel-target') ?? 'standalone'
@@ -360,6 +370,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         deleteCustomTheme,
         importThemeJson,
         resetTheme,
+        privacyBlur, setPrivacyBlur,
         noBlur,
         setNoBlur,
         animationsOff,

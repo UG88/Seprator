@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
-use serde::{Deserialize, Serialize};
 use seprator_core::{PanelTarget, SepratorTheme};
+use serde::{Deserialize, Serialize};
 
 /// Theme mode for Pterodactyl Client or Admin views.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -56,7 +56,7 @@ impl Default for ServerConfig {
 }
 
 /// Per-addon mutable override stored in memory.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AddonOverride {
     pub enabled: bool,
     pub config: serde_json::Value,
@@ -69,6 +69,9 @@ pub struct AppState {
     pub theme: Arc<RwLock<SepratorTheme>>,
     pub addons: Arc<RwLock<HashMap<String, AddonOverride>>>,
     pub panel_settings: Arc<RwLock<PanelSettings>>,
+    pub(crate) world_transfers: Arc<tokio::sync::Semaphore>,
+    pub(crate) game_config_locks: Arc<[tokio::sync::Mutex<()>; 64]>,
+    pub log_share_lock: Arc<tokio::sync::Mutex<()>>,
     pub http_client: reqwest::Client,
 }
 
@@ -88,6 +91,11 @@ impl AppState {
             .and_then(|raw| serde_json::from_str::<SepratorTheme>(&raw).ok())
             .unwrap_or_default();
 
+        let initial_addons = std::fs::read_to_string(addons_path(&config))
+            .ok()
+            .and_then(|raw| serde_json::from_str::<HashMap<String, AddonOverride>>(&raw).ok())
+            .unwrap_or_default();
+
         let http_client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(10))
@@ -97,8 +105,11 @@ impl AppState {
         Self {
             config: Arc::new(config),
             theme: Arc::new(RwLock::new(initial_theme)),
-            addons: Arc::new(RwLock::new(HashMap::new())),
+            addons: Arc::new(RwLock::new(initial_addons)),
             panel_settings: Arc::new(RwLock::new(initial_settings)),
+            world_transfers: Arc::new(tokio::sync::Semaphore::new(2)),
+            game_config_locks: Arc::new(std::array::from_fn(|_| tokio::sync::Mutex::new(()))),
+            log_share_lock: Arc::new(tokio::sync::Mutex::new(())),
             http_client,
         }
     }
@@ -119,6 +130,23 @@ impl AppState {
         let report = seprator_compat::detect_panel(root).ok()?;
         map_compat_target(report.target)
     }
+}
+
+/// Resolves the persisted addon state alongside panel configuration.
+pub fn addons_path(config: &ServerConfig) -> PathBuf {
+    match &config.panel_root {
+        Some(root) => root.join("seprator-addons.json"),
+        None => PathBuf::from("seprator-addons.json"),
+    }
+}
+
+/// Resolves expiring console-log shares outside the publicly served static-media directory.
+pub fn log_shares_path(config: &ServerConfig) -> PathBuf {
+    config
+        .media_dir
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .join("seprator-log-shares")
 }
 
 /// Resolves `seprator-panel-settings.json` alongside `panel_root` or in the current directory.

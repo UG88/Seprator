@@ -25,8 +25,11 @@ import {
   updateAccountPassword,
 } from '../api/pterodactyl';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { useAddons } from '../context/AddonsContext';
 
 export const AccountPage: React.FC = () => {
+  const { addons } = useAddons();
+  const emailUpdateEnabled = addons.some((addon) => addon.id === 'account-info-update' && addon.enabled);
   const [account, setAccount] = useState<PteroAccount | null>(null);
   const [apiKeys, setApiKeys] = useState<PteroApiKey[]>([]);
   const [sshKeys, setSshKeys] = useState<PteroSshKey[]>([]);
@@ -242,7 +245,7 @@ export const AccountPage: React.FC = () => {
 
       {/* Email & Password */}
       <div className="grid gap-4 lg:grid-cols-2">
-        <form onSubmit={handleUpdateEmail} className="seprator-glass space-y-3 p-5">
+        {emailUpdateEnabled ? <form onSubmit={handleUpdateEmail} className="seprator-glass space-y-3 p-5">
           <div className="flex items-center gap-2">
             <Mail className="h-4 w-4 text-seprator-cyan" />
             <h2 className="font-display text-sm font-bold text-seprator-text">Update Email</h2>
@@ -274,7 +277,7 @@ export const AccountPage: React.FC = () => {
           >
             <span>{savingEmail ? 'Updating...' : 'Update Email'}</span>
           </button>
-        </form>
+        </form> : <section className="seprator-glass p-5"><h2 className="font-display text-sm font-bold text-seprator-text">Email changes are disabled</h2><p className="mt-1 text-xs text-seprator-muted">A panel administrator has disabled the Account Info Update addon.</p></section>}
 
         <form onSubmit={handleUpdatePassword} className="seprator-glass space-y-3 p-5">
           <div className="flex items-center gap-2">

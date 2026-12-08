@@ -23,7 +23,10 @@ import { SUPPORTED_LOCALES, translate } from '../data/i18n';
 import { LocaleCode } from '../types/seprator';
 import { SepratorSelect } from './SepratorSelect';
 import { BrandLogo } from './BrandLogo';
+import { SiteAlertBanner } from './SiteAlertBanner';
+import { AdPlacements } from './AdPlacements';
 import { getSessionCache, setSessionCache } from '../api/pterodactyl';
+import { NotificationCenterButton } from './NotificationCenterButton';
 
 interface NavigationShellProps {
   collapsed: boolean;
@@ -113,6 +116,7 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
     document.addEventListener('mousedown', onOutside);
     return () => document.removeEventListener('mousedown', onOutside);
   }, [profileOpen]);
+
 
   const handleLogout = () => {
     if (isStudioIframe) {
@@ -285,6 +289,7 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
 
   const renderTopControls = () => (
     <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+      <NotificationCenterButton />
       <button
         type="button"
         onClick={onOpenPalette}
@@ -580,6 +585,8 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
           </div>
         </header>
         <main className={`mx-auto w-full max-w-7xl min-w-0 flex-1 p-3 sm:p-4 md:p-6 ${mainPaddingBottom}`}>
+          <SiteAlertBanner />
+          <AdPlacements />
           {children}
         </main>
         <footer className="hidden border-t border-seprator-border px-6 py-3 text-center font-mono text-[11px] text-seprator-subtle md:block">
@@ -661,6 +668,8 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
             {renderTopControls()}
           </header>
           <main className={`mx-auto w-full max-w-7xl min-w-0 flex-1 p-3 sm:p-4 md:p-6 ${mainPaddingBottom}`}>
+            <SiteAlertBanner />
+            <AdPlacements />
             {children}
           </main>
         </div>
@@ -842,6 +851,8 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
           {renderTopControls()}
         </header>
         <main className={`mx-auto w-full max-w-7xl min-w-0 flex-1 p-3 sm:p-4 md:p-6 ${mainPaddingBottom}`}>
+          <SiteAlertBanner />
+          <AdPlacements />
           {children}
         </main>
       </div>

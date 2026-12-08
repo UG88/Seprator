@@ -54,6 +54,10 @@ pub struct AddonStateDto {
     pub v2_supported: bool,
     pub enabled: bool,
     pub required_permissions: Vec<String>,
+    #[serde(default)]
+    pub game_targets: Vec<String>,
+    #[serde(default)]
+    pub egg_targets: Vec<String>,
     pub config: serde_json::Value,
 }
 
@@ -63,6 +67,16 @@ pub struct AddonToggleRequest {
     pub enabled: bool,
     #[serde(default)]
     pub config: Option<serde_json::Value>,
+}
+
+/// Live Minecraft Java status query returned by the Minecraft player count addon.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MinecraftStatusResponse {
+    pub players_online: u32,
+    pub players_max: u32,
+    pub version: String,
+    pub motd: String,
+    pub latency_ms: u64,
 }
 
 /// Panel detection summary returned by `/api/seprator/compat/detect`.

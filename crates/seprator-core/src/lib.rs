@@ -9,12 +9,13 @@ pub mod i18n;
 pub mod tokens;
 
 pub use addons::{
-    addons_by_category, addons_for_target, all_addons, find_addon, AddonCategory, AddonDefinition,
-    ALL_ADDONS,
+    addons_by_category, addons_for_target, all_addons, egg_targets, find_addon, game_targets,
+    AddonCategory, AddonDefinition, ALL_ADDONS,
 };
 pub use api::{
     AddonStateDto, AddonToggleRequest, ApiError, CompatDetectResponse, ContrastCheck,
-    ContrastReport, HealthResponse, TelemetrySnapshot, ThemeCompileResponse,
+    ContrastReport, HealthResponse, MinecraftStatusResponse, TelemetrySnapshot,
+    ThemeCompileResponse,
 };
 pub use config::{BrandMetadata, PanelTarget, AUTHOR, COPYRIGHT_NOTICE, PRODUCT_NAME, VERSION};
 pub use i18n::{

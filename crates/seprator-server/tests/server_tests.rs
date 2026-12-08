@@ -44,6 +44,195 @@ async fn health_returns_seprator_brand_and_version() {
 }
 
 #[tokio::test]
+async fn scoped_addons_use_the_panel_egg_and_the_callers_file_permissions() {
+    use axum::{
+        extract::{Path, Query},
+        http::HeaderMap,
+        routing::{get, post},
+        Json, Router,
+    };
+    use std::{
+        collections::HashMap,
+        sync::{Arc, Mutex},
+    };
+    let file = Arc::new(Mutex::new(String::from(
+        r#"{"game":{"mods":[],"passwordAdmin":"fixture-private"}}"#,
+    )));
+    let reader = file.clone();
+    let writer = file.clone();
+    let panel = Router::new()
+        .route("/api/client/servers/{id}", get(|Path(id): Path<String>, headers: HeaderMap| async move {
+            if !headers.contains_key(header::AUTHORIZATION) { return Err(StatusCode::UNAUTHORIZED); }
+            let egg = match id.as_str() {
+                "armashort" | "arma-long-uuid" | "armablocked" => "Arma Reforger",
+                _ => return Err(StatusCode::NOT_FOUND),
+            };
+            Ok(Json(serde_json::json!({"attributes":{"identifier": if id == "armablocked" { "armablocked" } else { "armashort" }, "uuid":if id == "armablocked" { "blocked-uuid" } else { "arma-long-uuid" }, "egg_id":if id == "armablocked" { 19 } else { 42 },
+                "relationships":{"egg":{"attributes":{"name":egg}}}}})))
+        }))
+        .route("/api/client/servers/armashort/files/contents", get(move |Query(query): Query<HashMap<String,String>>| {
+            let reader = reader.clone();
+            async move {
+                if query.get("file").map(String::as_str) != Some("/config.json") { return Err(StatusCode::NOT_FOUND); }
+                Ok(reader.lock().unwrap().clone())
+            }
+        }))
+        .route("/api/client/servers/armashort/files/write", post(move |headers: HeaderMap, content: String| {
+            let writer = writer.clone();
+            async move {
+                if headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) != Some("Bearer writer") { return StatusCode::FORBIDDEN; }
+                *writer.lock().unwrap() = content;
+                StatusCode::NO_CONTENT
+            }
+        }));
+    let tmp = TempDir::new().unwrap();
+    fs::write(tmp.path().join("seprator-addons.json"), r#"{"arma-reforger-mod-manager":{"enabled":true,"config":{"server_compatibility":{"egg_ids":[42]}}},"server:arma-long-uuid:arma-reforger-mod-manager":{"enabled":true,"config":{}}}"#).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = tokio::spawn(async move { axum::serve(listener, panel).await.unwrap() });
+    let app = build_router(AppState::new(ServerConfig {
+        bind_addr: "127.0.0.1:0".into(),
+        panel_root: Some(tmp.path().to_owned()),
+        panel_origin: format!("http://{addr}"),
+        media_dir: tmp.path().join("media"),
+        telemetry_interval_ms: 50,
+    }));
+    let call = |method: &'static str, path: String, auth: &'static str, body: Value| {
+        let app = app.clone();
+        async move {
+            let mut req = Request::builder()
+                .method(method)
+                .uri(path)
+                .header(header::CONTENT_TYPE, "application/json");
+            if !auth.is_empty() {
+                req = req.header(header::AUTHORIZATION, auth);
+            }
+            let response = app
+                .oneshot(req.body(Body::from(body.to_string())).unwrap())
+                .await
+                .unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+            (status, String::from_utf8(body.to_vec()).unwrap())
+        }
+    };
+    let base = "/api/seprator/servers/armashort/addons";
+    let (status, _) = call("GET", base.into(), "", Value::Null).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (_, catalog) = call("GET", base.into(), "Bearer writer", Value::Null).await;
+    assert!(catalog.contains("arma-reforger-mod-manager"));
+    assert!(!catalog.contains("minecraft-player-count"));
+    let (status, _) = call(
+        "PUT",
+        format!("{base}/minecraft-player-count"),
+        "Bearer writer",
+        serde_json::json!({"enabled":true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let blocked = "/api/seprator/servers/armablocked/addons";
+    let (_, catalog) = call("GET", blocked.into(), "Bearer writer", Value::Null).await;
+    assert!(!catalog.contains("arma-reforger-mod-manager"));
+    assert_eq!(
+        call(
+            "GET",
+            format!("{blocked}/reforger/mods"),
+            "Bearer writer",
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        call(
+            "PUT",
+            format!("{blocked}/arma-reforger-mod-manager"),
+            "Bearer writer",
+            serde_json::json!({"enabled":true})
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    let route = format!("{base}/reforger/mods");
+    let (status, body) = call("GET", route.clone(), "Bearer writer", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!body.contains("fixture-private"));
+    let mut update: Value = serde_json::from_str(&body).unwrap();
+    update["mods"] =
+        serde_json::json!([{"modId":"12345678abcdef01","version":"1.2.3","required":true}]);
+    assert_eq!(
+        call("PUT", route.clone(), "Bearer reader", update.clone())
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call("PUT", route.clone(), "Bearer writer", update.clone())
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call("PUT", route, "Bearer writer", update).await.0,
+        StatusCode::CONFLICT
+    );
+    let saved: Value = serde_json::from_str(&file.lock().unwrap()).unwrap();
+    assert_eq!(saved["game"]["passwordAdmin"], "fixture-private");
+    assert_eq!(saved["game"]["mods"][0]["version"], "1.2.3");
+    let log = serde_json::json!({"log":"ready\nAuthorization: Bearer demo"});
+    let (status, body) = call(
+        "POST",
+        format!("{base}/console-log/preview"),
+        "Bearer reader",
+        log,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!body.contains("demo"));
+    let review: Value = serde_json::from_str(&body).unwrap();
+    assert!(!tmp.path().join("seprator-log-shares").exists());
+    let (_, shared) = call(
+        "POST",
+        format!("{base}/console-log/share"),
+        "Bearer reader",
+        review.clone(),
+    )
+    .await;
+    let shared: Value = serde_json::from_str(&shared).unwrap();
+    let (_, public) = call(
+        "GET",
+        shared["url"].as_str().unwrap().into(),
+        "",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(review["log"], public);
+    // Turning it off by UUID also disables creation using the short identifier.
+    let (status, _) = call(
+        "PUT",
+        "/api/seprator/servers/arma-long-uuid/addons/console-log-upload".into(),
+        "Bearer writer",
+        serde_json::json!({"enabled":false}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        call(
+            "POST",
+            format!("{base}/console-log/share"),
+            "Bearer reader",
+            review
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    handle.abort();
+}
+
+#[tokio::test]
 async fn theme_get_put_and_compiled_css() {
     let tmp = TempDir::new().unwrap();
     let app = test_app(tmp.path().to_path_buf(), Some(tmp.path().to_path_buf()));
@@ -154,7 +343,27 @@ async fn theme_get_put_and_compiled_css() {
 #[tokio::test]
 async fn addons_catalog_has_61_items_and_toggles_persist() {
     let tmp = TempDir::new().unwrap();
-    let app = test_app(tmp.path().to_path_buf(), None);
+    let mock_panel = axum::Router::new().route(
+        "/api/client/account",
+        axum::routing::get(|headers: axum::http::HeaderMap| async move {
+            let admin = headers
+                .get(header::AUTHORIZATION)
+                .and_then(|value| value.to_str().ok())
+                == Some("Bearer fixture-admin");
+            axum::Json(serde_json::json!({ "attributes": { "admin": admin } }))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let panel = tokio::spawn(async move { axum::serve(listener, mock_panel).await.unwrap() });
+    let config = ServerConfig {
+        bind_addr: "127.0.0.1:0".into(),
+        panel_root: Some(tmp.path().to_owned()),
+        panel_origin: format!("http://{addr}"),
+        media_dir: tmp.path().join("media"),
+        telemetry_interval_ms: 50,
+    };
+    let app = build_router(AppState::new(config.clone()));
 
     let res = app
         .clone()
@@ -182,6 +391,7 @@ async fn addons_catalog_has_61_items_and_toggles_persist() {
             Request::builder()
                 .method("PUT")
                 .uri("/api/seprator/addons/billing")
+                .header(header::AUTHORIZATION, "Bearer fixture-admin")
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(serde_json::to_vec(&toggle).unwrap()))
                 .unwrap(),
@@ -201,6 +411,7 @@ async fn addons_catalog_has_61_items_and_toggles_persist() {
             Request::builder()
                 .method("PUT")
                 .uri("/api/seprator/addons/nonexistent-addon")
+                .header(header::AUTHORIZATION, "Bearer fixture-admin")
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(serde_json::to_vec(&toggle).unwrap()))
                 .unwrap(),
@@ -208,6 +419,12 @@ async fn addons_catalog_has_61_items_and_toggles_persist() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    let loaded = AppState::new(config);
+    assert_eq!(
+        loaded.addons.read().unwrap()["billing"].config["currency"],
+        "USD"
+    );
+    panel.abort();
 }
 
 #[tokio::test]
@@ -275,12 +492,13 @@ async fn compat_detect_identifies_v1_and_v2_fixtures() {
 
     // Missing path -> 404
     let missing = tmp.path().join("does-not-exist");
+    let mut url = reqwest::Url::parse("http://localhost/api/seprator/compat/detect").unwrap();
+    url.query_pairs_mut().append_pair("path", &missing.to_string_lossy());
     let res = app
         .oneshot(
             Request::builder()
                 .uri(format!(
-                    "/api/seprator/compat/detect?path={}",
-                    missing.display()
+                    "{}?{}", url.path(), url.query().unwrap()
                 ))
                 .body(Body::empty())
                 .unwrap(),
@@ -654,7 +872,7 @@ async fn client_overview_fetches_servers_and_resources_concurrently() {
     let mock_panel = axum::Router::new()
         .route(
             "/api/client",
-            get(|headers: axum::http::HeaderMap| async move {
+            get(|headers: axum::http::HeaderMap, axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String,String>>| async move {
                 let cookie = headers
                     .get(header::COOKIE)
                     .and_then(|v| v.to_str().ok())
@@ -669,10 +887,10 @@ async fn client_overview_fetches_servers_and_resources_concurrently() {
                     StatusCode::OK,
                     Json(serde_json::json!({
                         "object": "list",
-                        "data": [
-                            { "attributes": { "identifier": "srv-1", "name": "Alpha" } },
-                            { "attributes": { "identifier": "srv-2", "name": "Beta" } }
-                        ]
+                        "meta": {"pagination":{"total_pages":2}},
+                        "data": if params.get("page").map(String::as_str) == Some("2") {
+                            serde_json::json!([{"attributes":{"identifier":"srv-1"}},{"attributes":{"identifier":"srv-2","name":"Beta"}}])
+                        } else { serde_json::json!([{"attributes":{"identifier":"srv-1","name":"Alpha"}}]) }
                     })),
                 )
             }),
