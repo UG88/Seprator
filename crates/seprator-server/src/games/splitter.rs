@@ -206,7 +206,7 @@ impl Splitter {
             let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
             tmp.write_all(&bytes)?;
             tmp.as_file().sync_all()?;
-            tmp.persist(path)?;
+            tmp.persist(&path)?;
             #[cfg(unix)]
             std::fs::File::open(dir)?.sync_all()?;
             Ok(())
