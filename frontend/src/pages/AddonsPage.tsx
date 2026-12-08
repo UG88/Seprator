@@ -8,6 +8,7 @@ import { RECOMMENDED_STACKS, useAddons } from '../context/AddonsContext';
 import { getClientOverview, mapPanelServer } from '../api/pterodactyl';
 import { detectGameFamily } from '../data/gameFamily';
 import { SepratorSelect } from '../components/SepratorSelect';
+import { useScrollLock } from '../utils/useScrollLock';
 
 export const AddonsPage: React.FC = () => {
   const { addons, toggleAddon, saveAddonConfig, error, clearError, applyStack } = useAddons();
@@ -54,14 +55,7 @@ export const AddonsPage: React.FC = () => {
     };
   }, []);
 
-  useEffect(() => {
-    if (!editingId) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prev;
-    };
-  }, [editingId]);
+  useScrollLock(Boolean(editingId));
 
   useEffect(() => {
     let active = true;
@@ -344,7 +338,7 @@ export const AddonsPage: React.FC = () => {
 
       {editingId &&
         createPortal(
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setEditingId(null); }}>
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm overscroll-contain" onMouseDown={(e) => { if (e.target === e.currentTarget) setEditingId(null); }}>
             <section role="dialog" aria-modal="true" aria-labelledby="addon-options-title" className="seprator-glass seprator-scroll-contain max-h-[90vh] w-[calc(100%-2rem)] max-w-2xl space-y-4 overflow-y-auto p-5">
               <header className="flex items-start justify-between gap-3"><div><h2 id="addon-options-title" className="text-lg font-semibold text-seprator-text">{activeAddons.find((a) => a.id === editingId)?.name ?? addons.find((a) => a.id === editingId)?.name} options</h2><p className="mt-1 text-xs text-seprator-muted">{serverId ? 'Settings apply to this server.' : 'Settings apply across eligible servers.'}</p></div><button type="button" onClick={() => setEditingId(null)} aria-label="Close options"><X className="h-5 w-5 text-seprator-muted" /></button></header>
               {!serverId && <fieldset className="space-y-2">
@@ -356,8 +350,8 @@ export const AddonsPage: React.FC = () => {
                 </div>
               </fieldset>}
               {!serverId && <NativeAddonOptions key={editingId} addon={editingId} draft={configText} change={text => { setConfigText(text); setSavedNotice(false); }} />}
-              <details open={serverId !== '' || !['subdomain-manager', 'minecraft-mod-installer', 'minecraft-plugin-installer', 'console-log-upload', 'server-splitter'].includes(editingId)}><summary className="mb-2 cursor-pointer text-xs text-seprator-muted">Configuration JSON</summary>
-              <textarea aria-label="Addon configuration JSON" value={configText} onChange={(e) => { setConfigText(e.target.value); setSavedNotice(false); }} spellCheck={false} className="seprator-input min-h-64 w-full resize-y font-mono text-xs" /></details>
+              <details><summary className="mb-2 cursor-pointer text-xs text-seprator-muted">Advanced JSON</summary>
+              <textarea aria-label="Addon configuration JSON" value={configText} onChange={(e) => { setConfigText(e.target.value); setSavedNotice(false); }} spellCheck={false} className="seprator-input min-h-48 w-full resize-y font-mono text-xs" /></details>
               {(configError || pageError || error) && <p role="alert" className="text-xs text-rose-300">{configError || pageError || error}</p>}
               <div className="flex justify-end gap-2"><button type="button" onClick={() => setEditingId(null)} className="rounded-lg border border-seprator-border px-3 py-2 text-xs text-seprator-muted">Close</button><button type="button" disabled={savingConfig} onClick={saveOptions} className="inline-flex items-center gap-1.5 rounded-lg bg-seprator-primary px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{savedNotice && <Check className="h-3.5 w-3.5" />}{savingConfig ? 'Saving…' : savedNotice ? 'Saved' : 'Save options'}</button></div>
             </section>

@@ -26,6 +26,7 @@ import { BrandLogo } from './BrandLogo';
 import { SiteAlertBanner } from './SiteAlertBanner';
 import { AdPlacements } from './AdPlacements';
 import { getSessionCache, setSessionCache } from '../api/pterodactyl';
+import { useScrollLock } from '../utils/useScrollLock';
 import { NotificationCenterButton } from './NotificationCenterButton';
 
 interface NavigationShellProps {
@@ -141,10 +142,10 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
       });
   };
 
+  useScrollLock(mobileMenuOpen || moreSheetOpen);
+
   useEffect(() => {
     if (!mobileMenuOpen && !moreSheetOpen) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setMobileMenuOpen(false);
@@ -153,7 +154,6 @@ export const NavigationShell: React.FC<NavigationShellProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => {
-      document.body.style.overflow = prev;
       window.removeEventListener('keydown', onKey);
     };
   }, [mobileMenuOpen, moreSheetOpen]);

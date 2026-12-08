@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useSepratorTheme } from '../context/ThemeContext';
 import { useAddons } from '../context/AddonsContext';
+import { useScrollLock } from '../utils/useScrollLock';
 
 interface PaletteAction {
   id: string;
@@ -37,17 +38,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onClose })
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  useScrollLock(open);
+
   // Lock background scroll while Command Palette is open
   useEffect(() => {
     if (!open) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     setQuery('');
     setActiveIndex(0);
     setTimeout(() => inputRef.current?.focus(), 20);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
   }, [open]);
 
   const actions = useMemo<PaletteAction[]>(() => {

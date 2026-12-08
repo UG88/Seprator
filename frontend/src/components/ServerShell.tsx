@@ -23,6 +23,7 @@ import { useSepratorTheme } from '../context/ThemeContext';
 import { BrandLogo } from './BrandLogo';
 import { NotificationCenterButton } from './NotificationCenterButton';
 import { useAddons, useServerAddons } from '../context/AddonsContext';
+import { detectGameFamily } from '../data/gameFamily';
 
 interface ServerShellProps {
   sectionTitle: string;
@@ -40,7 +41,7 @@ export const ServerShell: React.FC<ServerShellProps> = ({ sectionTitle, children
   const { id = '' } = useParams<{ id: string }>();
   const { tokens, siteName, logoUrl } = useSepratorTheme();
   const { addons } = useAddons();
-  useServerAddons(id);
+  const serverAddons = useServerAddons(id);
   const [server, setServer] = useState<PteroServer | null>(() => readCachedServer(id));
   const [loading, setLoading] = useState<boolean>(() => !readCachedServer(id));
   const [error, setError] = useState<string | null>(null);
@@ -75,16 +76,18 @@ export const ServerShell: React.FC<ServerShellProps> = ({ sectionTitle, children
 
   const displayBrand = (siteName.trim() || 'SEPRATOR').toUpperCase();
 
-  const navItems: Array<{
+  type NavGroupName = 'GENERAL' | 'MANAGEMENT' | 'CONFIGURATION' | 'SYSTEM' | 'MINECRAFT' | 'FIVEM' | 'ARK' | 'ARMA REFORGER' | 'HYTALE';
+  interface ServerNavItem {
     to: string;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
     end?: boolean;
-    group: 'GENERAL' | 'MANAGEMENT' | 'CONFIGURATION' | 'SYSTEM';
-  }> = [
+    group: NavGroupName;
+  }
+
+  const coreNavItems: ServerNavItem[] = [
     { to: `/server/${id}`, label: 'Console', icon: Terminal, end: true, group: 'GENERAL' },
     { to: `/server/${id}/activity`, label: 'Activity', icon: Activity, group: 'GENERAL' },
-    { to: `/server/${id}/addons`, label: 'Addons', icon: Puzzle, group: 'GENERAL' },
     { to: `/server/${id}/files`, label: 'Files', icon: FolderOpen, group: 'MANAGEMENT' },
     { to: `/server/${id}/databases`, label: 'Databases', icon: Database, group: 'MANAGEMENT' },
     { to: `/server/${id}/schedules`, label: 'Schedules', icon: Clock, group: 'MANAGEMENT' },
@@ -94,16 +97,71 @@ export const ServerShell: React.FC<ServerShellProps> = ({ sectionTitle, children
     { to: `/server/${id}/startup`, label: 'Startup', icon: PlayCircle, group: 'CONFIGURATION' },
     { to: `/server/${id}/settings`, label: 'Settings', icon: Settings, group: 'SYSTEM' },
   ];
-  const hasServerAddons = addons.some(
-    (addon) => addon.enabled && ((addon.game_targets?.length ?? 0) > 0 || (addon.egg_targets?.length ?? 0) > 0)
-  );
-  const visibleNavItems = hasServerAddons ? navItems : navItems.filter((item) => !item.to.endsWith('/addons'));
+
+  const activeFamily = server
+    ? detectGameFamily(server.nest, server.egg, server.docker_image, server.invocation)
+    : null;
+
+  const FAMILY_TO_GROUP: Record<string, NavGroupName> = {
+    minecraft: 'MINECRAFT',
+    fivem: 'FIVEM',
+    ark: 'ARK',
+    'arma-reforger': 'ARMA REFORGER',
+    hytale: 'HYTALE',
+  };
+
+  const MANAGEMENT_TOOL_IDS = new Set([
+    'subdomain-manager',
+    'server-splitter',
+    'console-log-upload',
+  ]);
+
+  const addonNavItems: ServerNavItem[] = addons
+    .filter((addon) => {
+      if (!addon.enabled || !serverAddons.enabled(addon.id)) return false;
+      const cfg = (serverAddons.config(addon.id) || addon.config || {}) as {
+        server_compatibility?: { egg_ids?: unknown[]; nest_ids?: unknown[] };
+      };
+      const compat = cfg.server_compatibility;
+      if (compat && server) {
+        const eggIds = Array.isArray(compat.egg_ids) ? compat.egg_ids.map(String) : [];
+        const nestIds = Array.isArray(compat.nest_ids) ? compat.nest_ids.map(String) : [];
+        if (eggIds.length > 0 && !eggIds.includes(server.egg)) return false;
+        if (nestIds.length > 0 && !nestIds.includes(server.nest)) return false;
+      }
+      if (addon.game_targets && addon.game_targets.length > 0) {
+        return Boolean(activeFamily && addon.game_targets.some((g) => g.toLowerCase() === activeFamily));
+      }
+      return MANAGEMENT_TOOL_IDS.has(addon.id);
+    })
+    .map((addon) => {
+      const group: NavGroupName =
+        addon.game_targets && addon.game_targets.length > 0 && activeFamily
+          ? FAMILY_TO_GROUP[activeFamily] ?? 'MANAGEMENT'
+          : 'MANAGEMENT';
+      return {
+        to: `/server/${id}/addons?tool=${encodeURIComponent(addon.id)}`,
+        label: addon.name,
+        icon: Puzzle,
+        group,
+      };
+    });
+
+  const visibleNavItems = [...coreNavItems, ...addonNavItems];
+  const groupOrder: NavGroupName[] = (
+    ['GENERAL', 'MINECRAFT', 'FIVEM', 'ARK', 'ARMA REFORGER', 'HYTALE', 'MANAGEMENT', 'CONFIGURATION', 'SYSTEM'] as NavGroupName[]
+  ).filter((g) => visibleNavItems.some((item) => item.group === g));
 
   const navPreset = tokens.navPreset ?? 'grouped-dropdown';
   const isTopbar = tokens.serverPageLayout === 'topbar' || navPreset === 'top-nav';
   const [iconView, setIconView] = useState(navPreset === 'icon-rail');
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
     GENERAL: true,
+    MINECRAFT: true,
+    FIVEM: true,
+    ARK: true,
+    'ARMA REFORGER': true,
+    HYTALE: true,
     MANAGEMENT: true,
     CONFIGURATION: true,
     SYSTEM: true,
@@ -179,7 +237,7 @@ export const ServerShell: React.FC<ServerShellProps> = ({ sectionTitle, children
           }
         >
           {!isTopbar && !iconView && navPreset === 'grouped-dropdown' ? (
-            (['GENERAL', 'MANAGEMENT', 'CONFIGURATION', 'SYSTEM'] as const).map((group) => (
+            groupOrder.map((group) => (
               <div key={group} className="hidden md:block md:space-y-0.5 md:pb-2">
                 <button
                   type="button"
