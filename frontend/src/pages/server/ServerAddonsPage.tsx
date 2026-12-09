@@ -3,8 +3,11 @@ import { MinecraftPlayers } from '../../components/MinecraftPlayers';
 import { MinecraftInstaller } from '../../components/MinecraftInstaller';
 import { ServerSubdomains } from '../../components/ServerSubdomains';
 import React, { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
-import { Check, Puzzle, Settings2 } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, Check, Puzzle, Settings2 } from 'lucide-react';
+import { NativeAddonOptions } from '../../components/NativeAddonOptions';
+import { useScrollLock } from '../../utils/useScrollLock';
 import { BedrockVersion } from '../../components/BedrockVersion';
 import { BedrockWorlds } from '../../components/BedrockWorlds';
 import { ReforgerMods } from '../../components/ReforgerMods';
@@ -74,12 +77,16 @@ export const ServerAddonsPage: React.FC = () => {
 };
 
 const ServerAddonsView: React.FC<{ id: string }> = ({ id }) => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTool = searchParams.get('tool');
   const { addons: catalog } = useAddons();
   const [addons, setAddons] = useState<AddonEntry[]>([]);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editing, setEditing] = useState<AddonEntry | null>(null);
   const [configText, setConfigText] = useState('{}');
+  const [toolConfigText, setToolConfigText] = useState('{}');
+  const [toolSaved, setToolSaved] = useState(false);
   const [saved, setSaved] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
   const [serverProperties, setServerProperties] = useState('');
@@ -104,6 +111,16 @@ const ServerAddonsView: React.FC<{ id: string }> = ({ id }) => {
   const [schedules, setSchedules] = useState<PteroSchedule[]>([]);
   const [scheduleListLoaded, setScheduleListLoaded] = useState(false);
   const [scheduleBusyId, setScheduleBusyId] = useState<number | null>(null);
+
+  useScrollLock(Boolean(editing || motdOpen || configOpen));
+
+  useEffect(() => {
+    const target = activeTool ? addons.find((item) => item.id === activeTool) : null;
+    if (target) {
+      setToolConfigText(JSON.stringify(target.config ?? {}, null, 2));
+      setToolSaved(false);
+    }
+  }, [activeTool, addons]);
 
   useEffect(() => {
     let active = true;
@@ -428,52 +445,206 @@ const ServerAddonsView: React.FC<{ id: string }> = ({ id }) => {
     finally { setFeatureBusy(false); }
   };
 
+  const saveToolSettings = async (toolAddon: AddonEntry) => {
+    setError('');
+    setToolSaved(false);
+    try {
+      const parsed = JSON.parse(toolConfigText);
+      if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') {
+        throw new Error('Options must be a JSON object.');
+      }
+      setBusyId(toolAddon.id);
+      const result = await persist(toolAddon, toolAddon.enabled, parsed as Record<string, unknown>);
+      setAddons((prev) =>
+        prev.map((item) =>
+          item.id === toolAddon.id ? { ...item, config: result.config ?? parsed } : item
+        )
+      );
+      setToolSaved(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not save tool settings.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   return <ServerShell sectionTitle="Addons">{({ server, loading }) => {
     const family = server ? detectGameFamily(server.nest, server.egg, server.docker_image, server.invocation) : null;
-    return <div className="space-y-5">
-      <section className="seprator-glass flex flex-wrap items-center justify-between gap-3 p-4"><div><div className="flex items-center gap-2"><Puzzle className="h-4 w-4 text-seprator-primary" /><h1 className="text-xl font-bold text-seprator-text">Server addons</h1></div><p className="mt-1 text-xs text-seprator-muted">Settings apply to this server only. Game specific addons follow the detected egg.</p></div><div className="text-right text-xs text-seprator-muted"><div>{server?.name ?? (loading ? 'Loading server…' : 'Server')}</div><div className="font-mono">{server?.nest || 'Unknown nest'} / {server?.egg || 'Unknown egg'}{family ? ` · ${family}` : ''}</div></div></section>
-      {error && <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">{error}</div>}
-      {server && addons.some((addon) => addon.id === 'simple-schedule' && addon.enabled) && <section className="seprator-glass space-y-3 p-4">
-        <div><h2 className="text-sm font-semibold text-seprator-text">Simple daily schedule</h2><p className="text-[11px] text-seprator-muted">Creates a real panel schedule. Time uses the panel’s configured timezone; the schedule can be edited or removed in the panel.</p></div>
-        <div className="flex flex-wrap items-end gap-3">
-          <label className="space-y-1 text-[10px] text-seprator-muted">Time<input type="time" value={scheduleTime} onChange={(event) => setScheduleTime(event.target.value)} className="seprator-input block" /></label>
-          <label className="space-y-1 text-[10px] text-seprator-muted">Action<select value={scheduleAction} onChange={(event) => setScheduleAction(event.target.value as typeof scheduleAction)} className="seprator-input block"><option value="restart">Restart server</option><option value="backup">Create backup</option><option value="command">Send command</option></select></label>
-          {scheduleAction === 'command' && <label className="min-w-64 flex-1 space-y-1 text-[10px] text-seprator-muted">Command<input value={scheduleCommand} maxLength={500} onChange={(event) => setScheduleCommand(event.target.value)} className="seprator-input block w-full" /></label>}
-          <label className="flex items-center gap-2 pb-2 text-[11px] text-seprator-muted"><input type="checkbox" checked={scheduleOnlineOnly} onChange={(event) => setScheduleOnlineOnly(event.target.checked)} />Only when server is online</label>
-          <button type="button" disabled={featureBusy} onClick={() => void createSimpleSchedule(server.identifier)} className="rounded-md bg-seprator-primary px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{featureBusy ? 'Creating…' : 'Create daily schedule'}</button>
+    const enabledTools = addons.filter((addon) => addon.enabled);
+    const activeAddon = activeTool ? addons.find((addon) => addon.id === activeTool) ?? null : null;
+
+    const renderToolControls = (addon: AddonEntry) => (
+      <>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {addon.id === 'minecraft-player-count' && <button type="button" disabled={featureBusy} onClick={() => void queryMinecraftStatus()} className="rounded-md border border-seprator-primary/40 px-2.5 py-1.5 text-[10px] text-seprator-primary disabled:opacity-50">{featureBusy ? 'Querying…' : 'Query live status'}</button>}
+          {addon.id === 'startup-presets' && server && <><button type="button" disabled={featureBusy} onClick={() => void saveStartupPreset(server.identifier, addon)} className="rounded-md border border-seprator-primary/40 px-2.5 py-1.5 text-[10px] text-seprator-primary disabled:opacity-50">Save current startup</button>{Array.isArray(addon.config?.presets) && addon.config.presets.length > 0 && <><select aria-label="Select startup preset" value={startupPresetIndex >= 0 ? startupPresetIndex : addon.config.presets.length - 1} onChange={(event) => setStartupPresetIndex(Number(event.target.value))} className="seprator-input max-w-44 text-[10px]">{(addon.config.presets as Array<{ name?: string }>).map((preset, index) => <option key={`${index}-${preset.name ?? ''}`} value={index}>{preset.name || `Preset ${index + 1}`}</option>)}</select><button type="button" disabled={featureBusy} onClick={() => void applyStartupPreset(server.identifier, addon)} className="rounded-md border border-seprator-border px-2.5 py-1.5 text-[10px] text-seprator-text disabled:opacity-50">Apply selected</button><button type="button" disabled={featureBusy} onClick={() => void deleteStartupPreset(addon)} className="rounded-md border border-rose-500/30 px-2.5 py-1.5 text-[10px] text-rose-300 disabled:opacity-50">Delete selected</button></>}</>}
+          {addon.id === 'minecraft-icon-changer' && server && <label className="cursor-pointer rounded-md border border-seprator-primary/40 px-2.5 py-1.5 text-[10px] text-seprator-primary">{iconBusy ? 'Preparing…' : 'Upload 64×64 icon'}<input type="file" accept="image/*" disabled={iconBusy} className="hidden" onChange={(event) => { void uploadMinecraftIcon(server.identifier, event.target.files?.[0]); event.target.value = ''; }} /></label>}
+          {addon.id === 'minecraft-world-manager' && server && <button type="button" disabled={worldBusy} onClick={() => void snapshotMinecraftWorld(server.identifier)} className="rounded-md border border-seprator-primary/40 px-2.5 py-1.5 text-[10px] text-seprator-primary disabled:opacity-50">{worldBusy ? 'Creating…' : 'Snapshot active world'}</button>}
+          {addon.id === 'minecraft-configuration' && server && <button type="button" onClick={() => void openMinecraftConfig(server.identifier)} className="rounded-md border border-seprator-primary/40 px-2.5 py-1.5 text-[10px] text-seprator-primary">Edit server.properties</button>}
+          {addon.id === 'schedule-presets' && server && <><button type="button" disabled={featureBusy} onClick={() => void createSchedulePreset(server.identifier, 'restart')} className="rounded-md border border-seprator-primary/40 px-2.5 py-1.5 text-[10px] text-seprator-primary disabled:opacity-50">{featureBusy ? 'Saving…' : 'Daily restart · 04:00 panel time'}</button><button type="button" disabled={featureBusy} onClick={() => void createSchedulePreset(server.identifier, 'backup')} className="rounded-md border border-seprator-border px-2.5 py-1.5 text-[10px] text-seprator-text disabled:opacity-50">Daily backup · 04:00 panel time</button></>}
+          {addon.id === 'minecraft-motd-changer' && server && <button type="button" disabled={motdBusy} onClick={() => void openMotdEditor(server.identifier)} className="rounded-md border border-seprator-primary/40 px-2.5 py-1.5 text-[10px] text-seprator-primary disabled:opacity-50">{motdBusy ? 'Loading…' : 'Edit MOTD'}</button>}
         </div>
-        {scheduleMessage && <p role="status" className="text-[11px] text-emerald-400">{scheduleMessage}</p>}
-      </section>}
-      {server && addons.some((addon) => ['simple-schedule', 'schedule-presets'].includes(addon.id) && addon.enabled) && <section className="seprator-glass space-y-3 p-4">
-        <div className="flex items-center justify-between gap-3"><div><h2 className="text-sm font-semibold text-seprator-text">Server schedules</h2><p className="text-[11px] text-seprator-muted">Live schedules from the panel API, including jobs created outside Seprator.</p></div><button type="button" disabled={featureBusy} onClick={() => void refreshSchedules(server.identifier)} className="rounded-md border border-seprator-border px-3 py-1.5 text-xs text-seprator-text disabled:opacity-50">{featureBusy ? 'Loading…' : scheduleListLoaded ? 'Refresh' : 'Load schedules'}</button></div>
-        {scheduleListLoaded && <div className="space-y-2">{schedules.length === 0 ? <p className="text-xs text-seprator-muted">No schedules exist for this server.</p> : schedules.map((schedule) => <article key={schedule.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-seprator-border p-3"><div className="min-w-48 flex-1"><div className="text-xs font-medium text-seprator-text">{schedule.name}</div><div className="text-[10px] text-seprator-muted">{schedule.cron.minute} {schedule.cron.hour} {schedule.cron.day_of_month} {schedule.cron.month} {schedule.cron.day_of_week} · {schedule.is_active ? 'active' : 'paused'} · {schedule.tasks.length} task(s){schedule.next_run_at ? ` · next ${new Date(schedule.next_run_at).toLocaleString()}` : ''}</div></div><div className="flex gap-1.5"><button type="button" disabled={scheduleBusyId === schedule.id || schedule.is_processing} onClick={() => void manageSchedule(server.identifier, schedule, 'run')} className="rounded border border-seprator-border px-2 py-1 text-[10px] text-seprator-text disabled:opacity-40">Run now</button><button type="button" disabled={scheduleBusyId === schedule.id} onClick={() => void manageSchedule(server.identifier, schedule, 'toggle')} className="rounded border border-seprator-border px-2 py-1 text-[10px] text-seprator-text disabled:opacity-40">{schedule.is_active ? 'Pause' : 'Resume'}</button><button type="button" disabled={scheduleBusyId === schedule.id} onClick={() => void manageSchedule(server.identifier, schedule, 'delete')} className="rounded border border-rose-500/30 px-2 py-1 text-[10px] text-rose-400 disabled:opacity-40">Delete</button></div></article>)}</div>}
-      </section>}
-      <div className="flex items-center justify-between text-xs text-seprator-muted"><span>{addons.length} compatible addons</span><span>State saved per server</span></div>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{addons.map((addon) => <article key={addon.id} className={`seprator-glass flex min-h-40 flex-col justify-between p-4 ${addon.enabled ? 'border-seprator-primary/40' : ''}`}>
-        <div><div className="flex items-start justify-between gap-3"><div><h2 className="text-sm font-semibold text-seprator-text">{addon.name}</h2><span className="text-[10px] text-seprator-subtle">{addon.category} · {addon.egg_targets?.length ? addon.egg_targets.join(', ') : addon.game_targets?.length ? addon.game_targets.join(', ') : 'panel wide'}</span></div><button type="button" role="switch" aria-checked={addon.enabled} aria-label={`Toggle ${addon.name}`} disabled={busyId === addon.id || loading} onClick={() => void toggle(addon)} className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors disabled:opacity-50 ${addon.enabled ? 'bg-seprator-primary' : 'bg-seprator-surface'}`}><span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${addon.enabled ? 'translate-x-4' : 'translate-x-0'}`} /></button></div><p className="mt-2 text-xs text-seprator-muted">{addon.description}</p></div>
-        <div className="mt-3 flex flex-wrap justify-end gap-2">{addon.enabled && addon.id === 'minecraft-player-count' && <button type="button" disabled={featureBusy} onClick={() => void queryMinecraftStatus()} className="rounded-md border border-seprator-primary/40 px-2.5 py-1.5 text-[10px] text-seprator-primary disabled:opacity-50">{featureBusy ? 'Querying…' : 'Query live status'}</button>}{addon.enabled && addon.id === 'startup-presets' && server && <><button type="button" disabled={featureBusy} onClick={() => void saveStartupPreset(server.identifier, addon)} className="rounded-md border border-seprator-primary/40 px-2.5 py-1.5 text-[10px] text-seprator-primary disabled:opacity-50">Save current startup</button>{Array.isArray(addon.config?.presets) && addon.config.presets.length > 0 && <><select aria-label="Select startup preset" value={startupPresetIndex >= 0 ? startupPresetIndex : addon.config.presets.length - 1} onChange={(event) => setStartupPresetIndex(Number(event.target.value))} className="seprator-input max-w-44 text-[10px]">{(addon.config.presets as Array<{ name?: string }>).map((preset, index) => <option key={`${index}-${preset.name ?? ''}`} value={index}>{preset.name || `Preset ${index + 1}`}</option>)}</select><button type="button" disabled={featureBusy} onClick={() => void applyStartupPreset(server.identifier, addon)} className="rounded-md border border-seprator-border px-2.5 py-1.5 text-[10px] text-seprator-text disabled:opacity-50">Apply selected</button><button type="button" disabled={featureBusy} onClick={() => void deleteStartupPreset(addon)} className="rounded-md border border-rose-500/30 px-2.5 py-1.5 text-[10px] text-rose-300 disabled:opacity-50">Delete selected</button></>}</>}{addon.enabled && addon.id === 'minecraft-icon-changer' && server && <label className="cursor-pointer rounded-md border border-seprator-primary/40 px-2.5 py-1.5 text-[10px] text-seprator-primary">{iconBusy ? 'Preparing…' : 'Upload 64×64 icon'}<input type="file" accept="image/*" disabled={iconBusy} className="hidden" onChange={(event) => { void uploadMinecraftIcon(server.identifier, event.target.files?.[0]); event.target.value = ''; }} /></label>}{addon.enabled && addon.id === 'minecraft-world-manager' && server && <button type="button" disabled={worldBusy} onClick={() => void snapshotMinecraftWorld(server.identifier)} className="rounded-md border border-seprator-primary/40 px-2.5 py-1.5 text-[10px] text-seprator-primary disabled:opacity-50">{worldBusy ? 'Creating…' : 'Snapshot active world'}</button>}{addon.enabled && addon.id === 'minecraft-configuration' && server && <button type="button" onClick={() => void openMinecraftConfig(server.identifier)} className="rounded-md border border-seprator-primary/40 px-2.5 py-1.5 text-[10px] text-seprator-primary">Edit server.properties</button>}{addon.enabled && addon.id === 'schedule-presets' && server && <><button type="button" disabled={featureBusy} onClick={() => void createSchedulePreset(server.identifier, 'restart')} className="rounded-md border border-seprator-primary/40 px-2.5 py-1.5 text-[10px] text-seprator-primary disabled:opacity-50">{featureBusy ? 'Saving…' : 'Daily restart · 04:00 panel time'}</button><button type="button" disabled={featureBusy} onClick={() => void createSchedulePreset(server.identifier, 'backup')} className="rounded-md border border-seprator-border px-2.5 py-1.5 text-[10px] text-seprator-text disabled:opacity-50">Daily backup · 04:00 panel time</button></>}{addon.enabled && addon.id === 'minecraft-motd-changer' && server && <button type="button" disabled={motdBusy} onClick={() => void openMotdEditor(server.identifier)} className="rounded-md border border-seprator-primary/40 px-2.5 py-1.5 text-[10px] text-seprator-primary disabled:opacity-50">{motdBusy ? 'Loading…' : 'Edit MOTD'}</button>}{addon.enabled && addon.id === 'minecraft-configuration' && server && <button type="button" onClick={() => void openMinecraftConfig(server.identifier)} className="rounded-md border border-seprator-primary/40 px-2.5 py-1.5 text-[10px] text-seprator-primary">Edit server.properties</button>}<button type="button" disabled={busyId === addon.id} onClick={() => { setEditing(addon); setConfigText(JSON.stringify(addon.config ?? {}, null, 2)); setSaved(false); }} className="inline-flex items-center gap-1 rounded-md border border-seprator-border px-2.5 py-1.5 text-[10px] text-seprator-text disabled:opacity-50"><Settings2 className="h-3.5 w-3.5" />Options</button></div>
-        {addon.enabled && addon.id === 'minecraft-bedrock-version-changer' && server && catalog.some((entry) => entry.id === addon.id && entry.enabled) && <BedrockVersion key={server.identifier} serverId={server.identifier} serverName={server.name} />}
-        {addon.enabled && (addon.id === 'minecraft-mod-installer' || addon.id === 'minecraft-plugin-installer') && server && catalog.some(entry => entry.id === addon.id && entry.enabled) && <MinecraftInstaller key={server.identifier + addon.id} serverId={server.identifier} kind={addon.id === 'minecraft-mod-installer' ? 'mods' : 'plugins'} />}
-        {addon.enabled && addon.id === 'minecraft-player-count' && server && catalog.some(entry => entry.id === addon.id && entry.enabled) && <MinecraftPlayers key={server.identifier} serverId={server.identifier} />}
-        {addon.enabled && addon.id === 'server-splitter' && server && catalog.some(entry => entry.id === addon.id && entry.enabled) && <ServerSplitter key={server.identifier} serverId={server.identifier} />}
-        {addon.enabled && addon.id === 'subdomain-manager' && server && catalog.some((entry) => entry.id === addon.id && entry.enabled) && <ServerSubdomains key={server.identifier} serverId={server.identifier} />}
-        {addon.enabled && addon.id === 'minecraft-bedrock-map-manager' && server && catalog.some((entry) => entry.id === addon.id && entry.enabled) && <BedrockWorlds key={server.identifier} serverId={server.identifier} />}
-        {addon.enabled && addon.id === 'arma-reforger-mod-manager' && server && catalog.some((entry) => entry.id === addon.id && entry.enabled) && <ReforgerMods serverId={server.identifier} />}
+        {addon.id === 'minecraft-bedrock-version-changer' && server && catalog.some((entry) => entry.id === addon.id && entry.enabled) && <BedrockVersion key={server.identifier} serverId={server.identifier} serverName={server.name} />}
+        {(addon.id === 'minecraft-mod-installer' || addon.id === 'minecraft-plugin-installer') && server && catalog.some(entry => entry.id === addon.id && entry.enabled) && <MinecraftInstaller key={server.identifier + addon.id} serverId={server.identifier} kind={addon.id === 'minecraft-mod-installer' ? 'mods' : 'plugins'} />}
+        {addon.id === 'minecraft-player-count' && server && catalog.some(entry => entry.id === addon.id && entry.enabled) && <MinecraftPlayers key={server.identifier} serverId={server.identifier} />}
+        {addon.id === 'server-splitter' && server && catalog.some(entry => entry.id === addon.id && entry.enabled) && <ServerSplitter key={server.identifier} serverId={server.identifier} />}
+        {addon.id === 'subdomain-manager' && server && catalog.some((entry) => entry.id === addon.id && entry.enabled) && <ServerSubdomains key={server.identifier} serverId={server.identifier} />}
+        {addon.id === 'minecraft-bedrock-map-manager' && server && catalog.some((entry) => entry.id === addon.id && entry.enabled) && <BedrockWorlds key={server.identifier} serverId={server.identifier} />}
+        {addon.id === 'arma-reforger-mod-manager' && server && catalog.some((entry) => entry.id === addon.id && entry.enabled) && <ReforgerMods serverId={server.identifier} />}
         {startupPresetMessage && addon.id === 'startup-presets' && <p aria-live="polite" className="mt-2 text-[10px] text-seprator-muted">{startupPresetMessage}</p>}
         {iconMessage && addon.id === 'minecraft-icon-changer' && <p aria-live="polite" className="mt-2 text-[10px] text-seprator-muted">{iconMessage}</p>}
-        {addon.enabled && addon.id === 'minecraft-world-manager' && server && <button type="button" disabled={worldBusy} onClick={() => void loadWorldBackups(server.identifier)} className="mt-2 rounded border border-seprator-border px-2.5 py-1.5 text-[10px] text-seprator-text disabled:opacity-50">{worldBusy ? 'Loading…' : 'Load snapshots'}</button>}
+        {addon.id === 'minecraft-world-manager' && server && <button type="button" disabled={worldBusy} onClick={() => void loadWorldBackups(server.identifier)} className="mt-2 rounded border border-seprator-border px-2.5 py-1.5 text-[10px] text-seprator-text disabled:opacity-50">{worldBusy ? 'Loading…' : 'Load snapshots'}</button>}
         {worldMessage && addon.id === 'minecraft-world-manager' && <p aria-live="polite" className="mt-2 text-[10px] text-seprator-muted">{worldMessage}</p>}
-        {addon.enabled && addon.id === 'minecraft-world-manager' && worldBackups.length > 0 && <div className="mt-2 space-y-1">{worldBackups.map((backup) => <div key={backup.uuid} className="flex items-center justify-between gap-2 rounded border border-seprator-border p-2 text-[10px]"><span className="truncate text-seprator-muted">{backup.name} · {backup.completed_at ? backup.is_successful ? 'complete' : 'failed' : 'processing'} · {(backup.bytes / 1048576).toFixed(1)} MiB</span><button type="button" disabled={worldBusy || !backup.is_successful || !backup.completed_at} onClick={() => server && void restoreWorldBackup(server.identifier, backup)} className="shrink-0 rounded border border-rose-500/30 px-2 py-1 text-rose-300 disabled:opacity-40">Restore full backup</button></div>)}</div>}
+        {addon.id === 'minecraft-world-manager' && worldBackups.length > 0 && <div className="mt-2 space-y-1">{worldBackups.map((backup) => <div key={backup.uuid} className="flex items-center justify-between gap-2 rounded border border-seprator-border p-2 text-[10px]"><span className="truncate text-seprator-muted">{backup.name} · {backup.completed_at ? backup.is_successful ? 'complete' : 'failed' : 'processing'} · {(backup.bytes / 1048576).toFixed(1)} MiB</span><button type="button" disabled={worldBusy || !backup.is_successful || !backup.completed_at} onClick={() => server && void restoreWorldBackup(server.identifier, backup)} className="shrink-0 rounded border border-rose-500/30 px-2 py-1 text-rose-300 disabled:opacity-40">Restore full backup</button></div>)}</div>}
         {minecraftStatus && addon.id === 'minecraft-player-count' && <div className="mt-3 rounded-md bg-seprator-surface/70 p-2 text-[10px] text-seprator-muted"><strong className="text-seprator-text">{minecraftStatus.players_online}/{minecraftStatus.players_max} players</strong> · {minecraftStatus.version} · {minecraftStatus.latency_ms} ms<p className="mt-1 truncate">{minecraftStatus.motd || 'No MOTD reported'}</p></div>}
-      </article>)}</div>
-      {editing && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"><section role="dialog" aria-modal="true" className="seprator-glass w-full max-w-2xl space-y-3 p-5"><header className="flex items-center justify-between"><div><h2 className="text-lg font-semibold text-seprator-text">{editing.name} · {server?.name}</h2><p className="text-xs text-seprator-muted">Options for this server only.</p></div><button type="button" onClick={() => setEditing(null)} className="text-xs text-seprator-muted">Close</button></header>{editing.id === 'arma-reforger-mod-manager' ? <label className="block text-sm">Server configuration path<input className="seprator-input mt-1 w-full" placeholder="/config.json" value={String(JSON.parse(configText).config_path ?? '')} onChange={(event) => {
-        const next = { ...JSON.parse(configText) };
-        if (event.target.value) next.config_path = event.target.value;
-        else delete next.config_path;
-        setConfigText(JSON.stringify(next));
-      }} /><span className="text-xs text-seprator-muted">Use the JSON file named in this egg’s startup command. Leave empty to inherit the global path.</span></label> : <textarea value={configText} onChange={(event) => setConfigText(event.target.value)} spellCheck={false} className="seprator-input min-h-64 w-full font-mono text-xs" />}{saved && <p className="text-xs text-emerald-400"><Check className="mr-1 inline h-3.5 w-3.5" />Saved</p>}<div className="flex justify-end"><button type="button" disabled={busyId === editing.id} onClick={() => void saveConfig()} className="rounded-lg bg-seprator-primary px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Save options</button></div></section></div>}
-      {motdOpen && server && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"><section role="dialog" aria-modal="true" aria-labelledby="motd-title" className="seprator-glass w-full max-w-xl space-y-4 p-5"><header className="flex items-start justify-between"><div><h2 id="motd-title" className="text-lg font-semibold text-seprator-text">Minecraft MOTD</h2><p className="mt-1 text-xs text-seprator-muted">Use Minecraft color codes like <code>&amp;a</code>, <code>&amp;l</code>, and <code>&amp;r</code>. Updates only the MOTD property.</p></div><button type="button" onClick={() => setMotdOpen(false)} className="text-xs text-seprator-muted">Close</button></header><input autoFocus maxLength={256} value={motdDraft} onChange={(event) => setMotdDraft(event.target.value.replace(/[\r\n\u0000-\u001f]/g, ''))} className="seprator-input w-full font-mono text-sm" aria-label="Minecraft MOTD text" /><div className="rounded-lg border border-seprator-border bg-black/50 p-4 font-mono text-sm whitespace-pre-wrap break-words">{renderMotdPreview(motdDraft)}</div><div className="flex justify-end gap-2"><button type="button" onClick={() => setMotdOpen(false)} className="rounded-lg border border-seprator-border px-3 py-2 text-xs text-seprator-muted">Cancel</button><button type="button" disabled={motdBusy} onClick={() => void saveMotd(server.identifier)} className="rounded-lg bg-seprator-primary px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{motdBusy ? 'Saving…' : 'Save MOTD'}</button></div></section></div>}
-      {configOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"><section role="dialog" aria-modal="true" aria-labelledby="minecraft-config-title" className="seprator-glass w-full max-w-3xl space-y-3 p-5"><header className="flex items-start justify-between"><div><h2 id="minecraft-config-title" className="text-lg font-semibold text-seprator-text">Minecraft server.properties</h2><p className="text-xs text-seprator-muted">Reads and writes this server’s actual config file through the panel file API. Review changes before saving. Validates key=value syntax, duplicate keys, control characters, and a 256 KiB file limit.</p></div><button type="button" onClick={() => setConfigOpen(false)} className="text-xs text-seprator-muted">Close</button></header><textarea autoFocus value={serverProperties} onChange={(event) => setServerProperties(event.target.value)} spellCheck={false} disabled={configLoading} className="seprator-input min-h-[55vh] w-full font-mono text-xs disabled:opacity-60" /><div className="flex justify-end gap-2"><button type="button" onClick={() => setConfigOpen(false)} className="rounded-lg border border-seprator-border px-3 py-2 text-xs text-seprator-muted">Cancel</button><button type="button" disabled={configLoading} onClick={() => server && void saveMinecraftConfig(server.identifier)} className="rounded-lg bg-seprator-primary px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{configLoading ? 'Loading…' : 'Save file'}</button></div></section></div>}
+      </>
+    );
+
+    return <div className="space-y-5">
+      {activeAddon ? (
+        <>
+          <section className="seprator-glass flex flex-wrap items-center justify-between gap-3 p-4">
+            <div className="flex items-center gap-3">
+              <button type="button" onClick={() => setSearchParams({})} className="inline-flex items-center gap-1.5 rounded-lg border border-seprator-border bg-seprator-surface px-3 py-1.5 text-xs font-medium text-seprator-text hover:border-seprator-primary">
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>All Tools</span>
+              </button>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h1 className="text-lg font-bold text-seprator-text">{activeAddon.name}</h1>
+                  <span className="rounded-full border border-seprator-border bg-seprator-surface px-2 py-0.5 text-[10px] text-seprator-muted">{activeAddon.category}</span>
+                </div>
+                <p className="text-xs text-seprator-muted">{activeAddon.description}</p>
+              </div>
+            </div>
+            <button type="button" role="switch" aria-checked={activeAddon.enabled} aria-label={`Toggle ${activeAddon.name}`} disabled={busyId === activeAddon.id || loading} onClick={() => void toggle(activeAddon)} className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors disabled:opacity-50 ${activeAddon.enabled ? 'bg-seprator-primary' : 'bg-seprator-surface'}`}><span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${activeAddon.enabled ? 'translate-x-4' : 'translate-x-0'}`} /></button>
+          </section>
+
+          {error && <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">{error}</div>}
+
+          {activeAddon.enabled && (
+            <section className="seprator-glass space-y-4 p-5">
+              {activeAddon.id === 'simple-schedule' && server && (
+                <div className="space-y-3">
+                  <div><h2 className="text-sm font-semibold text-seprator-text">Simple daily schedule</h2><p className="text-[11px] text-seprator-muted">Creates a real panel schedule. Time uses the panel’s configured timezone.</p></div>
+                  <div className="flex flex-wrap items-end gap-3">
+                    <label className="space-y-1 text-[10px] text-seprator-muted">Time<input type="time" value={scheduleTime} onChange={(event) => setScheduleTime(event.target.value)} className="seprator-input block" /></label>
+                    <label className="space-y-1 text-[10px] text-seprator-muted">Action<select value={scheduleAction} onChange={(event) => setScheduleAction(event.target.value as typeof scheduleAction)} className="seprator-input block"><option value="restart">Restart server</option><option value="backup">Create backup</option><option value="command">Send command</option></select></label>
+                    {scheduleAction === 'command' && <label className="min-w-64 flex-1 space-y-1 text-[10px] text-seprator-muted">Command<input value={scheduleCommand} maxLength={500} onChange={(event) => setScheduleCommand(event.target.value)} className="seprator-input block w-full" /></label>}
+                    <label className="flex items-center gap-2 pb-2 text-[11px] text-seprator-muted"><input type="checkbox" checked={scheduleOnlineOnly} onChange={(event) => setScheduleOnlineOnly(event.target.checked)} />Only when server is online</label>
+                    <button type="button" disabled={featureBusy} onClick={() => void createSimpleSchedule(server.identifier)} className="rounded-md bg-seprator-primary px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{featureBusy ? 'Creating…' : 'Create daily schedule'}</button>
+                  </div>
+                  {scheduleMessage && <p role="status" className="text-[11px] text-emerald-400">{scheduleMessage}</p>}
+                </div>
+              )}
+              {['simple-schedule', 'schedule-presets'].includes(activeAddon.id) && server && (
+                <div className="space-y-3 border-t border-seprator-border pt-3">
+                  <div className="flex items-center justify-between gap-3"><div><h2 className="text-sm font-semibold text-seprator-text">Server schedules</h2><p className="text-[11px] text-seprator-muted">Live schedules from the panel API.</p></div><button type="button" disabled={featureBusy} onClick={() => void refreshSchedules(server.identifier)} className="rounded-md border border-seprator-border px-3 py-1.5 text-xs text-seprator-text disabled:opacity-50">{featureBusy ? 'Loading…' : scheduleListLoaded ? 'Refresh' : 'Load schedules'}</button></div>
+                  {scheduleListLoaded && <div className="space-y-2">{schedules.length === 0 ? <p className="text-xs text-seprator-muted">No schedules exist for this server.</p> : schedules.map((schedule) => <article key={schedule.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-seprator-border p-3"><div className="min-w-48 flex-1"><div className="text-xs font-medium text-seprator-text">{schedule.name}</div><div className="text-[10px] text-seprator-muted">{schedule.cron.minute} {schedule.cron.hour} {schedule.cron.day_of_month} {schedule.cron.month} {schedule.cron.day_of_week} · {schedule.is_active ? 'active' : 'paused'} · {schedule.tasks.length} task(s)</div></div><div className="flex gap-1.5"><button type="button" disabled={scheduleBusyId === schedule.id || schedule.is_processing} onClick={() => void manageSchedule(server.identifier, schedule, 'run')} className="rounded border border-seprator-border px-2 py-1 text-[10px] text-seprator-text disabled:opacity-40">Run now</button><button type="button" disabled={scheduleBusyId === schedule.id} onClick={() => void manageSchedule(server.identifier, schedule, 'toggle')} className="rounded border border-seprator-border px-2 py-1 text-[10px] text-seprator-text disabled:opacity-40">{schedule.is_active ? 'Pause' : 'Resume'}</button><button type="button" disabled={scheduleBusyId === schedule.id} onClick={() => void manageSchedule(server.identifier, schedule, 'delete')} className="rounded border border-rose-500/30 px-2 py-1 text-[10px] text-rose-400 disabled:opacity-40">Delete</button></div></article>)}</div>}
+                </div>
+              )}
+              {renderToolControls(activeAddon)}
+            </section>
+          )}
+
+          <section className="seprator-glass space-y-4 p-5">
+            <div>
+              <h2 className="text-sm font-semibold text-seprator-text">Tool Settings</h2>
+              <p className="text-xs text-seprator-muted">Customize {activeAddon.name} options for this server.</p>
+            </div>
+            <NativeAddonOptions
+              key={activeAddon.id}
+              addon={activeAddon.id}
+              draft={toolConfigText}
+              change={(text) => {
+                setToolConfigText(text);
+                setToolSaved(false);
+              }}
+            />
+            <details>
+              <summary className="mb-2 cursor-pointer text-xs text-seprator-muted">Advanced JSON</summary>
+              <textarea
+                aria-label="Tool configuration JSON"
+                value={toolConfigText}
+                onChange={(event) => {
+                  setToolConfigText(event.target.value);
+                  setToolSaved(false);
+                }}
+                spellCheck={false}
+                className="seprator-input min-h-40 w-full font-mono text-xs"
+              />
+            </details>
+            <div className="flex items-center justify-end gap-3">
+              {toolSaved && <span className="text-xs text-emerald-400"><Check className="mr-1 inline h-3.5 w-3.5" />Saved</span>}
+              <button
+                type="button"
+                disabled={busyId === activeAddon.id}
+                onClick={() => void saveToolSettings(activeAddon)}
+                className="rounded-lg bg-seprator-primary px-4 py-2 text-xs font-semibold text-white hover:bg-seprator-primary-hover disabled:opacity-50"
+              >
+                {busyId === activeAddon.id ? 'Saving…' : 'Save Tool Settings'}
+              </button>
+            </div>
+          </section>
+        </>
+      ) : (
+        <>
+          <section className="seprator-glass flex flex-wrap items-center justify-between gap-3 p-4"><div><div className="flex items-center gap-2"><Puzzle className="h-4 w-4 text-seprator-primary" /><h1 className="text-xl font-bold text-seprator-text">Server tools</h1></div><p className="mt-1 text-xs text-seprator-muted">Enabled, game-compatible tools for this server.</p></div><div className="text-right text-xs text-seprator-muted"><div>{server?.name ?? (loading ? 'Loading server…' : 'Server')}</div><div className="font-mono">{server?.nest || 'Unknown nest'} / {server?.egg || 'Unknown egg'}{family ? ` · ${family}` : ''}</div></div></section>
+          {error && <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">{error}</div>}
+          <div className="flex items-center justify-between text-xs text-seprator-muted"><span>{enabledTools.length} enabled tools</span><span>State saved per server</span></div>
+          {enabledTools.length === 0 ? (
+            <div className="seprator-glass p-8 text-center text-xs text-seprator-muted">
+              No compatible addons are enabled for this server.
+            </div>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{enabledTools.map((addon) => <article key={addon.id} className="seprator-glass flex min-h-36 flex-col justify-between border-seprator-primary/35 p-4">
+              <div><div className="flex items-start justify-between gap-3"><div><h2 className="text-sm font-semibold text-seprator-text">{addon.name}</h2><span className="text-[10px] text-seprator-subtle">{addon.category}</span></div></div><p className="mt-2 text-xs text-seprator-muted">{addon.description}</p></div>
+              <div className="mt-3 flex flex-wrap justify-end gap-2">
+                <button type="button" onClick={() => setSearchParams({ tool: addon.id })} className="rounded-md bg-seprator-primary px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-seprator-primary-hover">Open Tool</button>
+                <button type="button" disabled={busyId === addon.id} onClick={() => { setEditing(addon); setConfigText(JSON.stringify(addon.config ?? {}, null, 2)); setSaved(false); }} className="inline-flex items-center gap-1 rounded-md border border-seprator-border px-2.5 py-1.5 text-[10px] text-seprator-text disabled:opacity-50"><Settings2 className="h-3.5 w-3.5" />Options</button>
+              </div>
+            </article>)}</div>
+          )}
+        </>
+      )}
+
+      {editing &&
+        createPortal(
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm overscroll-contain" onMouseDown={(e) => { if (e.target === e.currentTarget) setEditing(null); }}>
+            <section role="dialog" aria-modal="true" className="seprator-glass seprator-scroll-contain max-h-[90vh] w-[calc(100%-2rem)] max-w-2xl space-y-3 overflow-y-auto p-5">
+              <header className="flex items-center justify-between"><div><h2 className="text-lg font-semibold text-seprator-text">{editing.name} · {server?.name}</h2><p className="text-xs text-seprator-muted">Options for this server only.</p></div><button type="button" onClick={() => setEditing(null)} className="text-xs text-seprator-muted">Close</button></header>
+              <NativeAddonOptions key={editing.id} addon={editing.id} draft={configText} change={setConfigText} />
+              <details><summary className="mb-2 cursor-pointer text-xs text-seprator-muted">Advanced JSON</summary>
+              <textarea value={configText} onChange={(event) => setConfigText(event.target.value)} spellCheck={false} className="seprator-input min-h-48 w-full font-mono text-xs" /></details>
+              {saved && <p className="text-xs text-emerald-400"><Check className="mr-1 inline h-3.5 w-3.5" />Saved</p>}
+              <div className="flex justify-end gap-2"><button type="button" onClick={() => setEditing(null)} className="rounded-lg border border-seprator-border px-3 py-2 text-xs text-seprator-muted">Close</button><button type="button" disabled={busyId === editing.id} onClick={() => void saveConfig()} className="rounded-lg bg-seprator-primary px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Save options</button></div>
+            </section>
+          </div>,
+          document.body
+        )}
+      {motdOpen && server &&
+        createPortal(
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm overscroll-contain">
+            <section role="dialog" aria-modal="true" aria-labelledby="motd-title" className="seprator-glass seprator-scroll-contain w-[calc(100%-2rem)] max-w-xl space-y-4 p-5">
+              <header className="flex items-start justify-between"><div><h2 id="motd-title" className="text-lg font-semibold text-seprator-text">Minecraft MOTD</h2><p className="mt-1 text-xs text-seprator-muted">Use Minecraft color codes like <code>&amp;a</code>, <code>&amp;l</code>, and <code>&amp;r</code>. Updates only the MOTD property.</p></div><button type="button" onClick={() => setMotdOpen(false)} className="text-xs text-seprator-muted">Close</button></header>
+              <input autoFocus maxLength={256} value={motdDraft} onChange={(event) => setMotdDraft(event.target.value.replace(/[\r\n\u0000-\u001f]/g, ''))} className="seprator-input w-full font-mono text-sm" aria-label="Minecraft MOTD text" />
+              <div className="rounded-lg border border-seprator-border bg-black/50 p-4 font-mono text-sm whitespace-pre-wrap break-words">{renderMotdPreview(motdDraft)}</div>
+              <div className="flex justify-end gap-2"><button type="button" onClick={() => setMotdOpen(false)} className="rounded-lg border border-seprator-border px-3 py-2 text-xs text-seprator-muted">Cancel</button><button type="button" disabled={motdBusy} onClick={() => void saveMotd(server.identifier)} className="rounded-lg bg-seprator-primary px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{motdBusy ? 'Saving…' : 'Save MOTD'}</button></div>
+            </section>
+          </div>,
+          document.body
+        )}
+      {configOpen &&
+        createPortal(
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm overscroll-contain">
+            <section role="dialog" aria-modal="true" aria-labelledby="minecraft-config-title" className="seprator-glass seprator-scroll-contain w-[calc(100%-2rem)] max-w-3xl space-y-3 p-5">
+              <header className="flex items-start justify-between"><div><h2 id="minecraft-config-title" className="text-lg font-semibold text-seprator-text">Minecraft server.properties</h2><p className="text-xs text-seprator-muted">Reads and writes this server’s actual config file through the panel file API. Review changes before saving. Validates key=value syntax, duplicate keys, control characters, and a 256 KiB file limit.</p></div><button type="button" onClick={() => setConfigOpen(false)} className="text-xs text-seprator-muted">Close</button></header>
+              <textarea autoFocus value={serverProperties} onChange={(event) => setServerProperties(event.target.value)} spellCheck={false} disabled={configLoading} className="seprator-input min-h-[55vh] w-full font-mono text-xs disabled:opacity-60" />
+              <div className="flex justify-end gap-2"><button type="button" onClick={() => setConfigOpen(false)} className="rounded-lg border border-seprator-border px-3 py-2 text-xs text-seprator-muted">Cancel</button><button type="button" disabled={configLoading} onClick={() => server && void saveMinecraftConfig(server.identifier)} className="rounded-lg bg-seprator-primary px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{configLoading ? 'Loading…' : 'Save file'}</button></div>
+            </section>
+          </div>,
+          document.body
+        )}
     </div>;
   }}</ServerShell>;
 };
